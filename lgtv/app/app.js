@@ -743,12 +743,25 @@
 
   function pad(n) { return n < 10 ? '0' + n : String(n); }
 
+  // The TV's own offset from UTC (see clock.js); null until it answers, and
+  // then the engine's local time is shown.
+  var clockOffset = null;
+
+  function syncClock() {
+    luna('luna://com.palm.systemservice/time/getSystemTime', {}, function (answer) {
+      var offset = TvClock.offsetFrom(answer);
+      if (offset === null) return; // keep what we have
+      clockOffset = offset;
+      tick();
+    });
+  }
+
   function tick() {
-    var now = new Date();
-    var weekday = WEEKDAYS[now.getDay()];
-    var time = pad(now.getHours()) + ':' + pad(now.getMinutes());
+    var now = TvClock.parts(Date.now(), clockOffset);
+    var weekday = WEEKDAYS[now.weekday];
+    var time = pad(now.hours) + ':' + pad(now.minutes);
     var date = weekday.charAt(0).toUpperCase() + weekday.slice(1) + ', ' +
-      now.getDate() + ' de ' + MONTHS[now.getMonth()];
+      now.day + ' de ' + MONTHS[now.month];
     document.getElementById('time').textContent = time;
     document.getElementById('date').textContent = date;
     document.getElementById('ambient-time').textContent = time;
@@ -878,6 +891,8 @@
 
     tick();
     setInterval(tick, 15000);
+    syncClock();
+    setInterval(syncClock, 10 * 60 * 1000); // the owner may change the zone
 
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('keyup', onKeyUp);
@@ -897,6 +912,7 @@
       } else {
         wake();
         refresh();
+        syncClock();
       }
     });
 

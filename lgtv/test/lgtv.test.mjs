@@ -65,7 +65,7 @@ test('the ipk has the webOS layout for the app, its root service and packageinfo
 
     const data = readTarGz(members[2].data);
     const app = `./usr/palm/applications/${appId}/`;
-    for (const file of ['appinfo.json', 'index.html', 'app.js', 'nav.js', 'tiles.js', 'theme.js', 'custom.js', 'qr.js', 'config.js', 'style.css',
+    for (const file of ['appinfo.json', 'index.html', 'app.js', 'nav.js', 'tiles.js', 'theme.js', 'custom.js', 'qr.js', 'clock.js', 'config.js', 'style.css',
       'themes/diablo4/theme.js', 'themes/noite/theme.js', 'icon.png', 'largeIcon.png']) {
       assert.ok(data.has(app + file), `missing ${file}`);
     }
@@ -930,4 +930,27 @@ test('the phone link QR code matches a reference encoder, module for module', ()
   assert.ok(auto.mask >= 0 && auto.mask < 8);
   assert.match(browser.QR.svg(QR_REFERENCE[0].text, 6), /^<svg [^>]*viewBox="0 0 41 41" width="246" height="246"/);
   assert.equal(browser.QR.encode('x'.repeat(3000)), null); // over version 40
+});
+
+test('clock: the TV system\'s own UTC offset is used, not the web engine\'s zone rules', () => {
+  const browser = {};
+  runInNewContext(readFileSync(new URL('../app/clock.js', import.meta.url), 'utf8'), browser);
+  const { offsetFrom, parts } = browser.TvClock;
+  // São Paulo, 28 Nov 2026 22:30 (UTC−3, no daylight saving since 2019): an
+  // engine with the old rules would say 23:30. getSystemTime gives UTC
+  // seconds and the same moment as local wall time.
+  const utc = Date.UTC(2026, 10, 29, 1, 30, 7) / 1000;
+  const answer = { returnValue: true, utc, localtime: { year: 2026, month: 11, day: 28, hour: 22, minute: 30, second: 7 } };
+  assert.equal(offsetFrom(answer), -3 * 3600000);
+  assert.deepEqual({ ...parts(utc * 1000, offsetFrom(answer)) }, { hours: 22, minutes: 30, weekday: 6, day: 28, month: 10 });
+  // A second ticking over between the two fields still gives whole minutes.
+  assert.equal(offsetFrom({ ...answer, localtime: { ...answer.localtime, second: 8 } }), -3 * 3600000);
+  // Half-hour zones and milliseconds are fine.
+  assert.equal(offsetFrom({ returnValue: true, utc: utc * 1000, localtime: { year: 2026, month: 11, day: 29, hour: 7, minute: 0 } }), 5.5 * 3600000);
+  // Answers that cannot be trusted keep the engine's own time.
+  assert.equal(offsetFrom({ returnValue: false }), null);
+  assert.equal(offsetFrom({ returnValue: true, utc }), null);
+  assert.equal(offsetFrom({ ...answer, localtime: { ...answer.localtime, month: 10 } }), null); // a month off
+  const engine = new Date(utc * 1000);
+  assert.equal(parts(utc * 1000, null).hours, engine.getHours());
 });
