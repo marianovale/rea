@@ -363,11 +363,13 @@ encaminhado, para trazer isso para a Minha TV sem mexer na tela original.
   escolhas salvas e escuta as mudanças. Na primeira vez, ela manda para o
   servidor o que já tinha (tema, favoritos, vídeos), para nada se perder. Sem o
   servidor (ex.: Modo Desenvolvedor), tudo continua funcionando só na TV.
-- O relógio usa o fuso que a **própria TV** informa
-  (`com.palm.systemservice/time/getSystemTime`), não as regras de fuso do
-  navegador da TV, que em webOS de 2019 ainda têm o horário de verão do Brasil
-  (extinto em 2019) e mostrariam a hora adiantada de novembro a fevereiro. Sem
-  essa resposta, vale a hora do navegador.
+- O relógio usa o fuso que a TV informa
+  (`com.palm.systemservice/time/getSystemTime`). As regras de fuso de um webOS
+  de 2019 (do sistema e do navegador) ainda têm o horário de verão do Brasil,
+  extinto em 2019, e mostram a hora adiantada de novembro a fevereiro. Quando a
+  TV diz que está em horário de verão num fuso brasileiro que não tem mais
+  (`America/Sao_Paulo`, `Campo_Grande`, `Cuiaba`), a Minha TV tira essa hora.
+  Sem resposta da TV, vale a hora do navegador.
 - O pacote `.ipk` é montado por [`build.mjs`](build.mjs) sem dependências
   (nem o SDK da LG), com o mesmo formato do `ares-package`. Os ícones são
   gerados pelo próprio script.

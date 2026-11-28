@@ -932,7 +932,7 @@ test('the phone link QR code matches a reference encoder, module for module', ()
   assert.equal(browser.QR.encode('x'.repeat(3000)), null); // over version 40
 });
 
-test('clock: the TV system\'s own UTC offset is used, not the web engine\'s zone rules', () => {
+test('clock: the TV\'s zone, without the daylight saving Brazil abolished in 2019', () => {
   const browser = {};
   runInNewContext(readFileSync(new URL('../app/clock.js', import.meta.url), 'utf8'), browser);
   const { offsetFrom, parts } = browser.TvClock;
@@ -947,6 +947,19 @@ test('clock: the TV system\'s own UTC offset is used, not the web engine\'s zone
   assert.equal(offsetFrom({ ...answer, localtime: { ...answer.localtime, second: 8 } }), -3 * 3600000);
   // Half-hour zones and milliseconds are fine.
   assert.equal(offsetFrom({ returnValue: true, utc: utc * 1000, localtime: { year: 2026, month: 11, day: 29, hour: 7, minute: 0 } }), 5.5 * 3600000);
+  // The owner's UM7520 (webOS 4.10) on 28 Nov 2026 at 19:18 in São Paulo:
+  // its own zone data still applies daylight saving and says 20:18 (UTC−2).
+  const real = {
+    timezone: 'America/Sao_Paulo', returnValue: true, utc: 1795904315,
+    localtime: { month: 11, day: 28, hour: 20, minute: 18, year: 2026, second: 35 },
+    timeValid: true, TZ: '-02', systemTimeSource: 'sdp', offset: -120, isDST: true,
+  };
+  assert.equal(offsetFrom(real), -3 * 3600000);
+  assert.deepEqual({ ...parts(real.utc * 1000, offsetFrom(real)) }, { hours: 19, minutes: 18, weekday: 6, day: 28, month: 10 });
+  // Only known abolished rules are undone: before 2019, or another zone.
+  const before = Date.UTC(2018, 10, 28, 22, 18, 35) / 1000;
+  assert.equal(offsetFrom({ ...real, utc: before, localtime: { ...real.localtime, year: 2018 } }), -2 * 3600000);
+  assert.equal(offsetFrom({ ...real, timezone: 'America/Santiago' }), -2 * 3600000);
   // Answers that cannot be trusted keep the engine's own time.
   assert.equal(offsetFrom({ returnValue: false }), null);
   assert.equal(offsetFrom({ returnValue: true, utc }), null);
