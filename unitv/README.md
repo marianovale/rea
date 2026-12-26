@@ -173,8 +173,8 @@ console, ele ainda baixa o que falta para aquele console.
 
 O driver do V10 reconhece o controle do Xbox Series X (045e:0b12) ligado por
 cabo USB, mas nenhum botão chega e ele fica piscando. Desde a versão 1.12, o app
-faz um controle de Xbox One ou Series funcionar no box inteiro, não só nos jogos
-(falta confirmar no V10).
+faz um controle de Xbox One ou Series funcionar no box inteiro, não só nos jogos.
+Testado no V10 com um Series X, na tela inicial e em jogo no Lemuroid.
 
 O injetor resolve isso lendo a porta USB no lugar do driver
 (`injector/Gamepads.kt`). Ele manda ao controle os comandos de ligar que o Linux
@@ -184,6 +184,13 @@ conhece os botões dos controles novos. Só o usuário do ADB pode fazer as duas
 coisas, então o controle depende do app aberto e do modo rápido. Se a leitura
 falhar três vezes, o controle volta para o driver do box; tire e ponha o cabo
 para tentar de novo. O V10 não tem Bluetooth.
+
+Se o controle funcionar nos menus do Lemuroid mas não dentro do jogo, abra
+**Configurações > Dispositivos externos** no Lemuroid e, em **Dispositivos
+ativos**, deixe ligado só o **Microsoft X-Box 360 pad**. Foi preciso no V10. O
+Lemuroid põe os teclados antes dos controles, então um receptor que se apresente
+como teclado vira o jogador 1. No jogo, os dois analógicos apertados juntos, ou o
+botão Xbox, abrem o menu do Lemuroid.
 
 ### Atualizar pela TV
 
