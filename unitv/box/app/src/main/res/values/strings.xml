@@ -18,6 +18,8 @@
     <string name="diagnose">Diagnóstico</string>
     <string name="diagnosing">Coletando diagnóstico…</string>
     <string name="update">Atualizar</string>
+    <string name="keep_audio_on">Áudio óptico: sempre ativo</string>
+    <string name="keep_audio_off">Áudio óptico: normal</string>
     <string name="version">Versão %1$s</string>
     <string name="status_server_failed">O servidor não iniciou: %1$s</string>
 </resources>

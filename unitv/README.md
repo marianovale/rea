@@ -139,6 +139,15 @@ instala pelo próprio ADB. O Android só aceita uma atualização assinada com a
 mesma chave. A primeira versão com esse botão (1.7) ainda precisa ser
 instalada pelo computador.
 
+### Áudio óptico
+
+**Áudio óptico: sempre ativo** (o padrão) mantém a saída óptica ligada com um
+sinal inaudível. Sem isso, o Android desliga a saída alguns segundos depois de
+o som parar, e um conversor óptico → RCA perde o sinal e dá um pulso quando o
+som volta. Toque no botão para voltar ao modo normal. Com um conversor
+estéreo, deixe a saída digital do box em PCM. O chiado com o box desligado vem
+do conversor ou da caixa, não do box.
+
 ### Diagnóstico pela TV
 
 **Diagnóstico** mostra na TV os processos do monkey, quem escuta na porta

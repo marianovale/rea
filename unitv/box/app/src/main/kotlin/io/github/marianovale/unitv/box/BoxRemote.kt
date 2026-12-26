@@ -16,6 +16,7 @@ object BoxRemote {
     const val PORT = 8787
 
     private var running: Running? = null
+    private val audio = AudioKeeper()
 
     private class Running(val adb: LocalAdb, val device: ShellDevice, val server: HttpServer)
 
@@ -37,12 +38,14 @@ object BoxRemote {
         adb.connect()
         device.startFastKeys()
         running = Running(adb, device, server)
+        if (keepAudio(app)) startAudio()
     }
 
     @Synchronized
     fun stop() {
         val current = running ?: return
         running = null
+        audio.stop()
         current.server.close()
         current.device.close()
         current.adb.close()
@@ -55,6 +58,24 @@ object BoxRemote {
 
     fun reconnect() {
         running?.device?.reconnect()
+    }
+
+    // On by default: the box this was made for feeds an optical-to-RCA
+    // converter that pops whenever the output stops.
+    fun keepAudio(context: Context) = prefs(context).getBoolean("keep_audio", true)
+
+    @Synchronized
+    fun setKeepAudio(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("keep_audio", on).apply()
+        if (on && running != null) startAudio() else audio.stop()
+    }
+
+    private fun startAudio() {
+        try {
+            audio.start()
+        } catch (error: Exception) {
+            log("audio keep-alive failed: ${error.message}")
+        }
     }
 
     // Runs on a background thread: it calls the box's shell.

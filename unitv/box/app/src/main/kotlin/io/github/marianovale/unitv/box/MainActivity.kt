@@ -32,6 +32,7 @@ class MainActivity : Activity() {
     private lateinit var link: TextView
     private lateinit var qr: ImageView
     private lateinit var details: TextView
+    private lateinit var audioButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,6 +60,11 @@ class MainActivity : Activity() {
                 }
             }
         }
+        audioButton = findViewById(R.id.keep_audio)
+        audioButton.setOnClickListener {
+            BoxRemote.setKeepAudio(this, !BoxRemote.keepAudio(this))
+            render()
+        }
         findViewById<Button>(R.id.update).setOnClickListener {
             BoxRemote.update(this)
             render()
@@ -85,6 +91,7 @@ class MainActivity : Activity() {
             shownLink = first
             qr.setImageBitmap(first?.let(::qrCode))
         }
+        audioButton.text = getString(if (BoxRemote.keepAudio(this)) R.string.keep_audio_on else R.string.keep_audio_off)
         val version = packageManager.getPackageInfo(packageName, 0).versionName
         details.text = listOf(getString(R.string.version, version), Updater.status, diagnostics)
             .filter { it.isNotEmpty() }
