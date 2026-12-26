@@ -4,6 +4,8 @@ import dadb.AdbKeyPair
 import dadb.AdbShellPacket
 import dadb.Dadb
 import dadb.InstallResult
+import io.github.marianovale.unitv.injector.Injector
+import io.github.marianovale.unitv.remote.KeyLink
 import io.github.marianovale.unitv.remote.Shell
 import io.github.marianovale.unitv.remote.ShellProcess
 import java.io.File
@@ -27,6 +29,8 @@ class LocalAdb(private val keyDir: File, private val port: Int = 5555) : Shell {
     private val lock = Any()
     @Volatile private var dadb: Dadb? = null
     private var connector: Thread? = null
+
+    override val connected: Boolean get() = dadb != null
 
     // Connects in the background and keeps retrying, because the handshake
     // blocks until someone answers the prompt on the TV.
@@ -106,6 +110,24 @@ class LocalAdb(private val keyDir: File, private val port: Int = 5555) : Shell {
             }
         }
         return process
+    }
+
+    // Starts the key injector that ships in this app's APK, and waits for it.
+    fun startInjector(apkPath: String): KeyLink {
+        val stream = try {
+            ready().openShell("export CLASSPATH='$apkPath'; exec app_process / ${Injector::class.java.name}")
+        } catch (error: IOException) {
+            lost(error)
+            throw error
+        }
+        val link = InjectorLink(stream)
+        try {
+            link.awaitReady(INJECTOR_START_MS)
+        } catch (error: IOException) {
+            runCatching { link.close() }
+            throw error
+        }
+        return link
     }
 
     // Installs an APK over this app. The app is stopped once Android swaps
@@ -196,5 +218,10 @@ class LocalAdb(private val keyDir: File, private val port: Int = 5555) : Shell {
         val publicKey = File(keyDir, "adbkey.pub")
         if (!privateKey.exists() || !publicKey.exists()) AdbKeyPair.generate(privateKey, publicKey)
         return AdbKeyPair.read(privateKey, publicKey)
+    }
+
+    private companion object {
+        // Starting a JVM is slow on a box that is short of memory.
+        const val INJECTOR_START_MS = 45_000
     }
 }
