@@ -50,17 +50,20 @@ private val LAUNCHER_CATEGORIES = listOf(
 // bind 1080 with nothing else on it, so others are tried before giving up.
 val MONKEY_PORTS = listOf(1080, 21080, 31080)
 
-// Drives the box through a shell. Keys go through `monkey --port`, the input
-// injector that ships with Android: it stays running, so a press costs one
-// socket round trip instead of starting `input` (a fresh JVM, about a second
-// on the UniTV) each time. Monkey is started in the background by
-// startFastKeys(); until it answers, and whenever it fails, keys use
-// `input keyevent`, so a press never waits for monkey to start.
+// Drives the box through a shell. Starting `input` for each press costs about
+// a second on the UniTV (it is a fresh JVM), so a helper that stays running
+// presses the keys: this app's own injector or, if that cannot start, Android's
+// `monkey --port`. The helper is started in the background by startFastKeys();
+// until it answers, and whenever it fails, keys use `input keyevent`, so a
+// press never waits for it to start.
 class ShellDevice(
     private val shell: Shell,
     private val fastKeys: Boolean = true,
     private val clock: () -> Long = System::currentTimeMillis,
     private val pause: (Long) -> Unit = Thread::sleep,
+    // Starts the app's own key injector, which takes monkey's commands. Null
+    // leaves only monkey.
+    private val openInjector: (() -> MonkeyLink)? = null,
     private val connectMonkey: (host: String, port: Int, readTimeoutMs: Int) -> MonkeyLink = MonkeyChannel::connect,
     // Where monkey may listen. It binds to whatever the box's own host name
     // resolves to, which is normally, but not always, the loopback address.
@@ -70,6 +73,7 @@ class ShellDevice(
     // Input runs one command at a time so presses reach the box in order.
     private val inputLock = Any()
     @Volatile private var monkey: MonkeyLink? = null
+    private var helper = "monkey"
     private var monkeyProcess: ShellProcess? = null
     private var keeper: Thread? = null
 
@@ -79,6 +83,8 @@ class ShellDevice(
 
     @Volatile var fastKeysError = ""
         private set
+
+    @Volatile private var injectorError = ""
 
     @Volatile var lastKey = ""
         private set
@@ -169,25 +175,42 @@ class ShellDevice(
         if (monkey != null) return true
         val started = clock()
         return try {
-            val (link, process) = openMonkey()
+            val injector = startInjector()
+            val (link, process) = if (injector != null) injector to null else openMonkey()
             synchronized(inputLock) {
                 monkey = link
                 monkeyProcess = process
+                helper = if (injector != null) "injetor" else "monkey"
             }
             fastKeysError = ""
-            log("monkey ready in ${clock() - started} ms")
+            log("$helper ready in ${clock() - started} ms")
             true
         } catch (error: IOException) {
-            fastKeysError = error.message ?: error.javaClass.simpleName
-            log("monkey unavailable after ${clock() - started} ms: $fastKeysError")
+            fastKeysError = listOf(injectorError, error.message ?: error.javaClass.simpleName)
+                .filter { it.isNotEmpty() }.joinToString("; ")
+            log("fast keys unavailable after ${clock() - started} ms: $fastKeysError")
             false
+        }
+    }
+
+    private fun startInjector(): MonkeyLink? {
+        val open = openInjector ?: return null
+        return try {
+            val link = open()
+            link.setReadTimeout(KEY_TIMEOUT_MS)
+            injectorError = ""
+            link
+        } catch (error: IOException) {
+            injectorError = error.message ?: error.javaClass.simpleName
+            log("injector unavailable: $injectorError")
+            null
         }
     }
 
     private fun input(label: String, fast: List<String>?, slow: String) {
         synchronized(inputLock) {
             val started = clock()
-            val path = if (fast != null && sendFast(fast)) "monkey" else {
+            val path = if (fast != null && sendFast(fast)) helper else {
                 shell.run(slow)
                 "input"
             }
@@ -212,7 +235,7 @@ class ShellDevice(
             // The keeper starts a new session.
             closeMonkey()
             fastKeysError = error.message ?: error.javaClass.simpleName
-            log("monkey failed: $fastKeysError")
+            log("$helper failed: $fastKeysError")
             if (sent > 0) throw IOException("input interrupted after $sent steps: ${error.message}", error)
             return false
         }
@@ -302,7 +325,8 @@ class ShellDevice(
             }
             append("$label:\n$result\n\n")
         }
-        append("Modo rápido: ").append(if (fastKeysReady) "pronto" else fastKeysError.ifEmpty { "iniciando" })
+        append("Modo rápido: ").append(if (fastKeysReady) "pronto ($helper)" else fastKeysError.ifEmpty { "iniciando" })
+        if (fastKeysReady && injectorError.isNotEmpty()) append("\nInjetor: ").append(injectorError)
         monkeyProcess?.output?.trim()?.takeIf { it.isNotEmpty() }?.let { append("\nSaída do monkey: ").append(it.takeLast(300)) }
     }
 

@@ -31,7 +31,12 @@ object BoxRemote {
         if (running != null) return
         val app = context.applicationContext
         val adb = LocalAdb(app.filesDir)
-        val device = ShellDevice(adb, monkeyHosts = { listOf("127.0.0.1") + lanAddresses() }, log = ::log)
+        val device = ShellDevice(
+            adb,
+            openInjector = { adb.startInjector(app.applicationInfo.sourceDir) },
+            monkeyHosts = { listOf("127.0.0.1") + lanAddresses() },
+            log = ::log,
+        )
         val html = app.assets.open("index.html").use { it.readBytes() }
         val api = Api(device, token = { token(app) }, html = { html })
         val server = HttpServer(api, PORT, log = ::log).start()

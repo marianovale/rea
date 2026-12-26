@@ -178,6 +178,55 @@ class ShellDeviceTest {
     }
 
     @Test
+    fun prefersItsOwnInjectorOverMonkey() {
+        val shell = FakeShell()
+        val injector = FakeMonkey()
+        val device = ShellDevice(
+            shell,
+            openInjector = { injector },
+            connectMonkey = { _, _, _ -> error("monkey is not needed") },
+        )
+        assertTrue(device.ensureMonkey())
+        device.key("up")
+        device.text("oi tv")
+        assertEquals(
+            listOf("press KEYCODE_DPAD_UP", "type oi", "press KEYCODE_SPACE", "type tv"),
+            injector.sent,
+        )
+        assertTrue(shell.started.isEmpty())
+        assertTrue(device.lastKey.endsWith("(injetor)"))
+    }
+
+    @Test
+    fun usesMonkeyWhenTheInjectorCannotStart() {
+        val monkey = FakeMonkey()
+        val device = ShellDevice(
+            FakeShell(),
+            openInjector = { throw IOException("injector ended: no class") },
+            connectMonkey = { _, _, _ -> monkey },
+        )
+        assertTrue(device.ensureMonkey())
+        device.key("up")
+        assertTrue(device.lastKey.endsWith("(monkey)"))
+        assertTrue("injector ended: no class" in device.diagnose())
+    }
+
+    @Test
+    fun reportsBothHelpersWhenNeitherStarts() {
+        val shell = FakeShell().apply { bindFailsOn = MONKEY_PORTS.toSet() }
+        val device = ShellDevice(
+            shell,
+            pause = {},
+            openInjector = { throw IOException("injector ended") },
+            connectMonkey = { _, _, _ -> throw IOException("refused") },
+        )
+        assertEquals(false, device.ensureMonkey())
+        assertTrue(device.fastKeysError.startsWith("injector ended; monkey could not open ports"))
+        device.key("back")
+        assertEquals("input keyevent KEYCODE_BACK", shell.commands.last())
+    }
+
+    @Test
     fun movesToAnotherPortWhenMonkeyCannotBind() {
         val shell = FakeShell().apply { bindFailsOn = setOf(1080) }
         val monkey = FakeMonkey()
