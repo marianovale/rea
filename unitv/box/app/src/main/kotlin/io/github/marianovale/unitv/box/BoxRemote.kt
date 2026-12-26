@@ -34,7 +34,6 @@ object BoxRemote {
         val device = ShellDevice(
             adb,
             openInjector = { adb.startInjector(app.applicationInfo.sourceDir) },
-            monkeyHosts = { listOf("127.0.0.1") + lanAddresses() },
             log = ::log,
         )
         val html = app.assets.open("index.html").use { it.readBytes() }

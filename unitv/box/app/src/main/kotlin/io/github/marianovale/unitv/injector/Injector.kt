@@ -8,11 +8,11 @@ import android.view.KeyEvent
 
 // Presses keys on the box. It runs outside the app, with `app_process` and as
 // adb's `shell` user, because only that user may inject input into other apps;
-// scrcpy works the same way. It reads monkey's commands on stdin ("press
-// KEYCODE_X", "type word") and answers each with "OK" or "ERROR ...", so the
-// app can use it in place of monkey. Unlike monkey it opens no network port:
-// monkey binds to whatever "localhost" resolves to, and on the UniTV V10 the
-// hosts file that defines it can go missing.
+// scrcpy works the same way. It says "READY", then reads monkey's commands on
+// stdin ("press KEYCODE_X", "type word") and answers each with "OK" or
+// "ERROR ...", so the app can use it in place of monkey. Unlike monkey it opens
+// no network port: monkey binds to whatever "localhost" resolves to, and on the
+// UniTV V10 the hosts file that defines it can go missing.
 object Injector {
     @JvmStatic
     fun main(args: Array<String>) {
@@ -52,13 +52,14 @@ private class Input {
         .getMethod("getInstance").invoke(null)!!
     private val injectInputEvent = manager.javaClass
         .getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
-    private val characters = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+
+    // Loaded with the first text, so that keys do not depend on it.
+    private val characters by lazy { KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD) }
 
     fun run(command: String) {
         when {
             command.startsWith("press ") -> press(command.removePrefix("press "))
             command.startsWith("type ") -> type(command.removePrefix("type "))
-            command.startsWith("getvar ") -> Unit // lets the app check it answers
             else -> throw IllegalArgumentException("unknown command")
         }
     }
@@ -89,7 +90,9 @@ private class Input {
     }
 
     private companion object {
-        // InputManager.INJECT_INPUT_EVENT_MODE_ASYNC
+        // InputManager.INJECT_INPUT_EVENT_MODE_ASYNC: queue the event and
+        // return, as a hardware remote would. The other modes wait for the app
+        // on screen, which can take many seconds while it is still opening.
         const val INJECT_ASYNC = 0
     }
 }

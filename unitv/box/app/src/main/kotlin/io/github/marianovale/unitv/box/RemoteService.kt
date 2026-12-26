@@ -38,9 +38,8 @@ class RemoteService : Service() {
             .setOngoing(true)
             .build()
         startForeground(NOTIFICATION_ID, notification)
-        // Keeps Wi-Fi out of power save. In power save, the box's Wi-Fi can
-        // miss the broadcasts a phone sends to find it on the network, so
-        // presses from the phone arrive many seconds late.
+        // For a box on Wi-Fi: keeps it out of power save, where it can miss
+        // the broadcasts a phone sends to find it. No effect on a wired box.
         @Suppress("DEPRECATION")
         wifiLock = applicationContext.getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "unitv:remote")

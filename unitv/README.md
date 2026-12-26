@@ -116,22 +116,25 @@ Em **Settings → Secrets and variables → Actions** do repositório, crie
   "Permitir depuração?"). A chave fica nos dados do app.
 - As teclas vão por um injetor próprio (`injector/Injector.kt`), que o app abre
   pelo ADB com `app_process` e mantém aberto, a mesma técnica do scrcpy. Ele
-  não usa rede. Se não iniciar, o app usa o `monkey --port` (portas 1080, 21080
-  e 31080) e, por último, `input keyevent`, que leva cerca de 1 s por tecla.
+  não usa rede. Se não iniciar, o app usa o `monkey --port` (porta 1080) e, por
+  último, `input keyevent`, que leva cerca de 1 s por tecla.
 - O monkey depende de o box resolver `localhost`. Em dezembro de
   2026 faltava no V10 o arquivo `/system/etc/hosts`, que define esse nome, e o
   monkey falhava com "Error binding to network socket"; em outubro ele ainda
   funcionava. Enquanto o monkey roda,
   qualquer app do box consegue mandar teclas pela porta local dele.
 - O serviço fica em primeiro plano (com uma notificação), para o Android não
-  fechá-lo quando falta memória, e mantém o Wi-Fi do box fora do modo de
-  economia de energia e o processador acordado com a tela apagada. Sem isso, o
-  box some da rede ao dormir e nada pela rede consegue acordá-lo.
+  fechá-lo quando falta memória, e mantém o processador acordado com a tela
+  apagada. Sem isso, o box some da rede ao dormir e nada pela rede consegue
+  acordá-lo. Se o box estiver no Wi-Fi em vez do cabo, o serviço também evita o
+  modo de economia de energia do Wi-Fi.
 - As teclas `sleep` e `wakeup` apagam e acendem a tela sem alternar, para
   comandos de voz. O repouso do botão de energia do controle do V10 desliga a
   rede, então só o infravermelho acorda o box depois dele.
 - O injetor sobe em segundo plano quando o app abre; até ele responder, as
-  teclas vão por `input keyevent`.
+  teclas vão por `input keyevent`. Se ele cair, o app abre outro. Se nada
+  iniciar, as tentativas ficam cada vez mais espaçadas (de 15 s a 10 min), para
+  não pesar no box; **Reconectar** tenta de novo na hora.
 - A conexão com o celular fica aberta entre um toque e outro, como no servidor
   do Mac. Sem isso, os toques do iPhone chegavam em rajadas, mais de 20 s
   depois (versões 1.0 a 1.2).
@@ -156,10 +159,9 @@ do conversor ou da caixa, não do box.
 
 ### Diagnóstico pela TV
 
-**Diagnóstico** mostra na TV os processos do monkey, quem escuta nas portas
-dele, se o box resolve `localhost`, o arquivo `hosts`, um teste de abrir a
-porta 1080 e a memória livre, além do motivo quando o modo rápido
-não sobe.
+**Diagnóstico** mostra na TV como as teclas estão sendo apertadas (ou por que o
+modo rápido não iniciou), os processos do injetor e do monkey, se o box resolve
+`localhost`, o arquivo `hosts` e a memória.
 
 ### Se ficar lento
 

@@ -50,18 +50,18 @@ class InputTest {
 }
 
 private class FakeShell : Shell {
+    override var connected = true
     val commands = mutableListOf<String>()
     val started = mutableListOf<String>()
     var stopped = 0
     var failRun: String? = null
     var monkeyExits = false
-    var bindFailsOn = emptySet<Int>()
 
     override fun run(command: String): String {
         commands += command
         failRun?.let { if (command.contains(it)) throw IOException("cmd: not found") }
         return when {
-            command.contains("grep -i [m]onkey") -> "123 00:42 com.android.commands.monkey\n"
+            command.contains("[m]onkey") -> "123 00:42 com.android.commands.monkey\n"
             command.startsWith("getprop") -> "UniTV\nV10\n10\n"
             command.contains("LEANBACK") -> "com.netflix.ninja/.Main\n"
             command.contains("-c android.intent.category.LAUNCHER") -> "org.videolan.vlc/.Start\n"
@@ -72,14 +72,9 @@ private class FakeShell : Shell {
 
     override fun start(command: String): ShellProcess {
         started += command
-        val cannotBind = bindFailsOn.any { command.endsWith(" $it") }
         return object : ShellProcess {
-            override val exited get() = monkeyExits || cannotBind
-            override val output get() = when {
-                cannotBind -> "Error binding to network socket.\n"
-                monkeyExits -> "args: --port 1080\nError: address already in use\n"
-                else -> ""
-            }
+            override val exited get() = monkeyExits
+            override val output get() = if (monkeyExits) "args: --port 1080\nError binding to network socket.\n" else ""
 
             override fun close() {
                 stopped += 1
@@ -90,7 +85,7 @@ private class FakeShell : Shell {
     override fun reconnect() = "reconnected"
 }
 
-private class FakeMonkey(private val failOn: String? = null) : MonkeyLink {
+private class FakeKeyLink(private val failOn: String? = null) : KeyLink {
     val sent = mutableListOf<String>()
     var closed = false
 
@@ -108,10 +103,10 @@ class ShellDeviceTest {
     @Test
     fun reusesARunningMonkeyAndSendsKeysThroughIt() {
         val shell = FakeShell()
-        val monkey = FakeMonkey()
-        val device = ShellDevice(shell, connectMonkey = { _, _, _ -> monkey })
+        val monkey = FakeKeyLink()
+        val device = ShellDevice(shell, connectMonkey = { _, _ -> monkey })
 
-        assertTrue(device.ensureMonkey())
+        assertTrue(device.ensureFastKeys())
         device.key("up")
         device.key("ok")
 
@@ -128,18 +123,18 @@ class ShellDeviceTest {
     @Test
     fun startsMonkeyWhenNoneIsListening() {
         val shell = FakeShell()
-        val monkey = FakeMonkey()
+        val monkey = FakeKeyLink()
         // Nothing listens until monkey is started, and then only after a retry.
         var connectsAfterStart = 0
         val device = ShellDevice(
             shell,
             pause = {},
-            connectMonkey = { _, _, _ ->
+            connectMonkey = { _, _ ->
                 if (shell.started.isEmpty() || ++connectsAfterStart < 2) throw IOException("refused") else monkey
             },
         )
 
-        assertTrue(device.ensureMonkey())
+        assertTrue(device.ensureFastKeys())
         assertEquals(listOf("pkill -f com.android.commands.monke[y]"), shell.commands)
         assertEquals(listOf("monkey --port 1080"), shell.started)
     }
@@ -147,7 +142,7 @@ class ShellDeviceTest {
     @Test
     fun keysDoNotWaitForMonkeyToStart() {
         val shell = FakeShell()
-        val device = ShellDevice(shell, connectMonkey = { _, _, _ -> error("not called") })
+        val device = ShellDevice(shell, connectMonkey = { _, _ -> error("not called") })
         device.key("back")
         assertEquals(listOf("input keyevent KEYCODE_BACK"), shell.commands)
         assertTrue(device.lastKey.endsWith("(input)"))
@@ -161,9 +156,9 @@ class ShellDeviceTest {
             shell,
             clock = { now },
             pause = { now += it },
-            connectMonkey = { _, _, _ -> throw IOException("refused") },
+            connectMonkey = { _, _ -> throw IOException("refused") },
         )
-        assertEquals(false, device.ensureMonkey())
+        assertEquals(false, device.ensureFastKeys())
         assertEquals(1, shell.stopped)
         assertEquals("monkey did not answer in 90 s", device.fastKeysError)
     }
@@ -171,22 +166,22 @@ class ShellDeviceTest {
     @Test
     fun reportsWhatAMonkeyThatExitsPrinted() {
         val shell = FakeShell().apply { monkeyExits = true }
-        val device = ShellDevice(shell, pause = {}, connectMonkey = { _, _, _ -> throw IOException("refused") })
-        assertEquals(false, device.ensureMonkey())
-        assertEquals("monkey exited: Error: address already in use", device.fastKeysError)
+        val device = ShellDevice(shell, pause = {}, connectMonkey = { _, _ -> throw IOException("refused") })
+        assertEquals(false, device.ensureFastKeys())
+        assertEquals("monkey exited: Error binding to network socket.", device.fastKeysError)
         assertEquals(1, shell.stopped)
     }
 
     @Test
     fun prefersItsOwnInjectorOverMonkey() {
         val shell = FakeShell()
-        val injector = FakeMonkey()
+        val injector = FakeKeyLink()
         val device = ShellDevice(
             shell,
             openInjector = { injector },
-            connectMonkey = { _, _, _ -> error("monkey is not needed") },
+            connectMonkey = { _, _ -> error("monkey is not needed") },
         )
-        assertTrue(device.ensureMonkey())
+        assertTrue(device.ensureFastKeys())
         device.key("up")
         device.text("oi tv")
         assertEquals(
@@ -199,13 +194,13 @@ class ShellDeviceTest {
 
     @Test
     fun usesMonkeyWhenTheInjectorCannotStart() {
-        val monkey = FakeMonkey()
+        val monkey = FakeKeyLink()
         val device = ShellDevice(
             FakeShell(),
             openInjector = { throw IOException("injector ended: no class") },
-            connectMonkey = { _, _, _ -> monkey },
+            connectMonkey = { _, _ -> monkey },
         )
-        assertTrue(device.ensureMonkey())
+        assertTrue(device.ensureFastKeys())
         device.key("up")
         assertTrue(device.lastKey.endsWith("(monkey)"))
         assertTrue("injector ended: no class" in device.diagnose())
@@ -213,78 +208,67 @@ class ShellDeviceTest {
 
     @Test
     fun reportsBothHelpersWhenNeitherStarts() {
-        val shell = FakeShell().apply { bindFailsOn = MONKEY_PORTS.toSet() }
+        val shell = FakeShell().apply { monkeyExits = true }
         val device = ShellDevice(
             shell,
             pause = {},
             openInjector = { throw IOException("injector ended") },
-            connectMonkey = { _, _, _ -> throw IOException("refused") },
+            connectMonkey = { _, _ -> throw IOException("refused") },
         )
-        assertEquals(false, device.ensureMonkey())
-        assertTrue(device.fastKeysError.startsWith("injector ended; monkey could not open ports"))
+        assertEquals(false, device.ensureFastKeys())
+        assertEquals("injector ended; monkey exited: Error binding to network socket.", device.fastKeysError)
         device.key("back")
         assertEquals("input keyevent KEYCODE_BACK", shell.commands.last())
     }
 
     @Test
-    fun movesToAnotherPortWhenMonkeyCannotBind() {
-        val shell = FakeShell().apply { bindFailsOn = setOf(1080) }
-        val monkey = FakeMonkey()
+    fun diagnosesFastKeysFirstAndBriefly() {
+        val shell = FakeShell()
+        val report = ShellDevice(shell).diagnose().lines()
+        assertEquals("Modo rápido: iniciando", report.first())
+        assertTrue("Processos: 123 00:42 com.android.commands.monkey" in report)
+        assertTrue("Arquivo hosts: (nada)" in report)
+        assertTrue(shell.commands.all { it.endsWith("2>&1; true") })
+    }
+
+    @Test
+    fun retriesLessOftenWhileNothingStarts() {
+        val shell = FakeShell().apply { connected = false }
+        var starts = 0
+        var works = false
         val device = ShellDevice(
             shell,
             pause = {},
-            connectMonkey = { _, port, _ ->
-                if (port == 21080 && "monkey --port 21080" in shell.started) monkey else throw IOException("refused")
+            openInjector = {
+                starts += 1
+                if (works) FakeKeyLink() else throw IOException("injector ended")
             },
+            connectMonkey = { _, _ -> throw IOException("refused") },
         )
-        assertTrue(device.ensureMonkey())
-        assertEquals(listOf("monkey --port 1080", "monkey --port 21080"), shell.started)
-        device.key("up")
-        assertEquals("press KEYCODE_DPAD_UP", monkey.sent.last())
-    }
+        shell.monkeyExits = true
 
-    @Test
-    fun reportsWhenNoPortCanBeBound() {
-        val shell = FakeShell().apply { bindFailsOn = MONKEY_PORTS.toSet() }
-        val device = ShellDevice(shell, pause = {}, connectMonkey = { _, _, _ -> throw IOException("refused") })
-        assertEquals(false, device.ensureMonkey())
+        assertEquals(1_000, device.keepFastKeys(), "adb is still connecting")
+        assertEquals(0, starts)
+
+        shell.connected = true
         assertEquals(
-            "monkey could not open ports 1080, 21080, 31080: Error binding to network socket.",
-            device.fastKeysError,
+            listOf<Long>(15, 30, 60, 120, 240, 480, 600, 600),
+            List(8) { device.keepFastKeys() / 1000 },
         )
-        assertEquals(3, shell.stopped)
-    }
+        device.reconnect()
+        assertEquals(15_000, device.keepFastKeys(), "Reconectar starts over")
 
-    @Test
-    fun findsMonkeyListeningOnAnotherAddress() {
-        val monkey = FakeMonkey()
-        val tried = mutableListOf<String>()
-        val device = ShellDevice(
-            FakeShell(),
-            monkeyHosts = { listOf("127.0.0.1", "192.168.15.3") },
-            connectMonkey = { host, _, _ ->
-                tried += host
-                if (host == "127.0.0.1") throw IOException("refused") else monkey
-            },
-        )
-        assertTrue(device.ensureMonkey())
-        assertEquals(listOf("127.0.0.1", "192.168.15.3"), tried)
-    }
-
-    @Test
-    fun diagnosesMonkeyFromTheBox() {
-        val shell = FakeShell()
-        val report = ShellDevice(shell).diagnose()
-        assertTrue("123 00:42 com.android.commands.monkey" in report)
-        assertTrue("(nada)" in report)
-        assertTrue(shell.commands.all { it.endsWith("2>&1; true") })
+        works = true
+        assertEquals(2_000, device.keepFastKeys())
+        assertTrue(device.fastKeysReady)
+        assertEquals(10, starts)
     }
 
     @Test
     fun fallsBackToInputWhenMonkeyFails() {
         val shell = FakeShell()
-        val device = ShellDevice(shell, connectMonkey = { _, _, _ -> FakeMonkey(failOn = "press") })
-        assertTrue(device.ensureMonkey())
+        val device = ShellDevice(shell, connectMonkey = { _, _ -> FakeKeyLink(failOn = "press") })
+        assertTrue(device.ensureFastKeys())
         device.key("home")
         assertEquals(listOf("input keyevent KEYCODE_HOME"), shell.commands)
         assertEquals(false, device.fastKeysReady)
@@ -294,8 +278,8 @@ class ShellDeviceTest {
     @Test
     fun doesNotRepeatTextThatWasPartlyTyped() {
         val shell = FakeShell()
-        val device = ShellDevice(shell, connectMonkey = { _, _, _ -> FakeMonkey(failOn = "type b") })
-        assertTrue(device.ensureMonkey())
+        val device = ShellDevice(shell, connectMonkey = { _, _ -> FakeKeyLink(failOn = "type b") })
+        assertTrue(device.ensureFastKeys())
         val error = assertFailsWith<IOException> { device.text("a b") }
         assertTrue(error.message!!.contains("interrupted after 2 steps"))
         assertTrue(shell.commands.isEmpty())
@@ -304,15 +288,15 @@ class ShellDeviceTest {
     @Test
     fun typesQuotedTextWithInput() {
         val shell = FakeShell()
-        val device = ShellDevice(shell, connectMonkey = { _, _, _ -> FakeMonkey() })
-        assertTrue(device.ensureMonkey())
+        val device = ShellDevice(shell, connectMonkey = { _, _ -> FakeKeyLink() })
+        assertTrue(device.ensureFastKeys())
         device.text("it's")
         assertEquals(listOf("input text 'it'\\''s'"), shell.commands)
     }
 
     @Test
     fun rejectsUnknownKeysAndPackages() {
-        val device = ShellDevice(FakeShell(), connectMonkey = { _, _, _ -> FakeMonkey() })
+        val device = ShellDevice(FakeShell(), connectMonkey = { _, _ -> FakeKeyLink() })
         assertFailsWith<IllegalArgumentException> { device.key("reboot") }
         assertFailsWith<IllegalArgumentException> { device.launch("x; reboot") }
     }
@@ -455,7 +439,7 @@ class MonkeyChannelTest {
                     }
                 }
             }
-            val link = MonkeyChannel.connect("127.0.0.1", listener.localPort, 2000)
+            val link = MonkeyChannel.connect(listener.localPort, 2000)
             link.send("press KEYCODE_HOME")
             assertFailsWith<IOException> { link.send("bad command") }
             link.close()
