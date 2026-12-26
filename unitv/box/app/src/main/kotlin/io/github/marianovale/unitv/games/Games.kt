@@ -63,6 +63,8 @@ class Games(
     // Everything the tab shows. Reads the Drive folder the first time and when
     // [reload] is set; what is on the box is always read again.
     fun list(reload: Boolean = false): Map<String, Any?> {
+        // At the same time, since GitHub and Google can both be slow.
+        val check = thread(name = "emulator-check", isDaemon = true) { emulator.check(now = reload) }
         val folder = savedFolder()
         if (folder != null && (reload || synchronized(this) { onDrive == null })) {
             try {
@@ -73,6 +75,7 @@ class Games(
             }
         }
         val files = filesOnBox()
+        check.join(CHECK_WAIT_MS)
         synchronized(this) {
             onBox = files.mapKeys { it.key.lowercase() }
             val known = onDrive.orEmpty()
@@ -341,6 +344,9 @@ class Games(
 
     private companion object {
         const val MAX_FAILURES = 8
+
+        // The list is worth more than the news of an update.
+        const val CHECK_WAIT_MS = 3_000L
 
         // Android misbehaves when its storage fills up.
         const val KEEP_FREE_BYTES = 300_000_000L

@@ -7,6 +7,9 @@ Não precisa de cabo nem de instalar nada no aparelho.
   volume, canal, mídia, teclado para digitar na TV e atalhos para seus apps.
 - **`box/`** — o mesmo controle como app Android que roda **no próprio box**,
   então funciona com o computador desligado (seção 3).
+- **`jogos/`** — o **Jogos UniTV**, o emulador que roda os jogos na TV: o
+  [Lemuroid](https://github.com/Swordfish90/Lemuroid) ajustado para este box. O
+  app do box instala e atualiza ele (veja [jogos/README.md](jogos/README.md)).
 - **`diagnose.sh`** — gera um relatório (só leitura) para descobrir a causa da
   lentidão: memória, CPU, temperatura, armazenamento, apps que iniciam sozinhos,
   travamentos recentes e launcher atual.
@@ -146,7 +149,7 @@ para o box, sem pen drive. Ela só aparece com o app do box, que é quem guarda 
 arquivos.
 
 1. No Drive, crie uma pasta e, dentro dela, uma subpasta por console: `snes`,
-   `nes`, `md` (Mega Drive), `gb`, `gbc`, `gba`, `psx` (PlayStation 1), `n64`,
+   `nes`, `md` (Mega Drive), `gb`, `gbc`, `gba`, `psx` (PlayStation 1),
    `fbneo` (fliperama).
 2. Compartilhe a pasta como **Qualquer pessoa com o link** e cole o link na aba.
    Quem tem o link vê a pasta, então deixe só jogos nela.
@@ -163,18 +166,19 @@ Google. O download vai primeiro para a pasta do próprio app e só entra em
 escrever ali. Se o Google limitar um arquivo baixado muitas vezes, a aba mostra o
 aviso dele.
 
-O **Lemuroid**, no alto da aba, é o emulador que roda os jogos. **Instalar**
-baixa a versão 1.17.0 do GitHub do projeto, confere se é o arquivo esperado e
-instala pelo ADB do box. Depois, toque em **Abrir na TV** e, no Lemuroid, escolha
-a pasta `Jogos` em **Selecione o diretório**. Na primeira vez que roda um
-console, ele ainda baixa o que falta para aquele console.
+O **Jogos UniTV**, no alto da aba, é o emulador que roda os jogos. **Instalar**
+baixa a versão mais nova deste repositório e instala pelo ADB do box, já com
+acesso à pasta `Jogos`. Se o Lemuroid original estiver no box, o progresso feito
+nele é copiado uma vez, e ele pode ser desinstalado depois. Quando houver uma
+versão nova, aparece o botão **Atualizar**. Cada jogo baixado aparece sozinho no
+emulador, que na primeira vez de um console ainda baixa o que falta para ele.
 
 ### Controle de Xbox
 
 O driver do V10 reconhece o controle do Xbox Series X (045e:0b12) ligado por
 cabo USB, mas nenhum botão chega e ele fica piscando. Desde a versão 1.12, o app
 faz um controle de Xbox One ou Series funcionar no box inteiro, não só nos jogos.
-Testado no V10 com um Series X, na tela inicial e em jogo no Lemuroid.
+Testado no V10 com um Series X, na tela inicial e em jogo no Lemuroid 1.17.0.
 
 O injetor resolve isso lendo a porta USB no lugar do driver
 (`injector/Gamepads.kt`). Ele manda ao controle os comandos de ligar que o Linux
@@ -185,12 +189,12 @@ coisas, então o controle depende do app aberto e do modo rápido. Se a leitura
 falhar três vezes, o controle volta para o driver do box; tire e ponha o cabo
 para tentar de novo. O V10 não tem Bluetooth.
 
-Se o controle funcionar nos menus do Lemuroid mas não dentro do jogo, abra
-**Configurações > Dispositivos externos** no Lemuroid e, em **Dispositivos
-ativos**, deixe ligado só o **Microsoft X-Box 360 pad**. Foi preciso no V10. O
-Lemuroid põe os teclados antes dos controles, então um receptor que se apresente
-como teclado vira o jogador 1. No jogo, os dois analógicos apertados juntos, ou o
-botão Xbox, abrem o menu do Lemuroid.
+No jogo, os dois analógicos apertados juntos, ou o botão Xbox, abrem o menu do
+emulador. No Lemuroid original, o controle funciona nos menus mas não dentro do
+jogo até você abrir **Configurações > Dispositivos externos** e, em **Dispositivos
+ativos**, deixar ligado só o **Microsoft X-Box 360 pad**: ele põe os teclados
+antes dos controles, então um receptor que se apresente como teclado vira o
+jogador 1. O Jogos UniTV já vem com isso resolvido.
 
 ### Atualizar pela TV
 

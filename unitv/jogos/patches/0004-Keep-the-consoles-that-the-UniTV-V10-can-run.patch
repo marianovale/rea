@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 03:45:21 +0000
+Subject: [PATCH 4/4] Keep the consoles that the UniTV V10 can run
+
+Leaves out Nintendo 64, PSP, Nintendo DS, 3DS and DOS, and turns on the PlayStation recompiler, without which its Cortex-A53 cannot keep up.
+---
+ .../metadata/libretrodb/LibretroDBMetadataProvider.kt |  8 ++++----
+ .../com/swordfish/lemuroid/lib/library/GameSystem.kt  | 11 +++++++++--
+ 2 files changed, 13 insertions(+), 6 deletions(-)
+
+diff --git a/lemuroid-metadata-libretro-db/src/main/java/com/swordfish/lemuroid/metadata/libretrodb/LibretroDBMetadataProvider.kt b/lemuroid-metadata-libretro-db/src/main/java/com/swordfish/lemuroid/metadata/libretrodb/LibretroDBMetadataProvider.kt
+index 82c76573..16a671a7 100644
+--- a/lemuroid-metadata-libretro-db/src/main/java/com/swordfish/lemuroid/metadata/libretrodb/LibretroDBMetadataProvider.kt
++++ b/lemuroid-metadata-libretro-db/src/main/java/com/swordfish/lemuroid/metadata/libretrodb/LibretroDBMetadataProvider.kt
+@@ -19,8 +19,8 @@ class LibretroDBMetadataProvider(private val ovgdbManager: LibretroDBManager) :
+     }
+ 
+     private val sortedSystemIds: List<String> by lazy {
+-        SystemID.values()
+-            .map { it.dbname }
++        GameSystem.all()
++            .map { it.id.dbname }
+             .sortedByDescending { it.length }
+     }
+ 
+@@ -123,13 +123,13 @@ class LibretroDBMetadataProvider(private val ovgdbManager: LibretroDBManager) :
+     }
+ 
+     private fun findByKnownSystem(file: StorageFile): GameMetadata? {
+-        if (file.systemID == null) return null
++        val systemID = file.systemID?.takeIf { GameSystem.isSupported(it) } ?: return null
+ 
+         return GameMetadata(
+             name = file.extensionlessName,
+             romName = file.name,
+             thumbnail = null,
+-            system = file.systemID!!.dbname,
++            system = systemID.dbname,
+             developer = null,
+         )
+     }
+diff --git a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/GameSystem.kt b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/GameSystem.kt
+index ecbd940c..1503b140 100644
+--- a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/GameSystem.kt
++++ b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/GameSystem.kt
+@@ -40,6 +40,11 @@ data class GameSystem(
+     val hasTouchScreen: Boolean = false,
+ ) {
+     companion object {
++        // Too heavy for the UniTV V10 (a Cortex-A53 with 1 GB of memory), or made for a touch
++        // screen or a keyboard.
++        private val LEFT_OUT =
++            setOf(SystemID.N64, SystemID.PSP, SystemID.NDS, SystemID.DOS, SystemID.NINTENDO_3DS)
++
+         private val SYSTEMS =
+             listOf(
+                 GameSystem(
+@@ -776,7 +781,7 @@ data class GameSystem(
+                                 ),
+                             defaultSettings =
+                                 listOf(
+-                                    CoreVariable("pcsx_rearmed_drc", "disabled"),
++                                    CoreVariable("pcsx_rearmed_drc", "enabled"),
+                                 ),
+                             rumbleSupported = true,
+                             supportsLibretroVFS = true,
+@@ -1296,7 +1301,7 @@ data class GameSystem(
+                     uniqueExtensions = listOf("3ds"),
+                     hasTouchScreen = true,
+                 ),
+-            )
++            ).filter { it.id !in LEFT_OUT }
+ 
+         private val byIdCache by lazy { mapOf(*SYSTEMS.map { it.id.dbname to it }.toTypedArray()) }
+         private val byExtensionCache by lazy {
+@@ -1311,6 +1316,8 @@ data class GameSystem(
+ 
+         fun findById(id: String): GameSystem = byIdCache.getValue(id)
+ 
++        fun isSupported(id: SystemID): Boolean = id.dbname in byIdCache
++
+         fun all() = SYSTEMS
+ 
+         fun getSupportedExtensions(): List<String> {

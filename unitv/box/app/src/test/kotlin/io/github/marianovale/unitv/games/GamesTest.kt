@@ -135,67 +135,125 @@ class GameFilesTest {
     }
 }
 
-val NO_EMULATOR = Emulator(isInstalled = { false }, install = {}, folder = { File("/nowhere") }, url = "http://127.0.0.1:1/")
+val NO_EMULATOR = Emulator({ null }, install = {}, shell = LocalShell(), folder = { File("/nowhere") }, release = "http://127.0.0.1:1/")
 
 class EmulatorTest {
     private val site = FakeDrive()
-    private val folder = createTempDirectory("unitv-emulator").toFile()
-    private val apk = Random.nextBytes(200_000)
+    private val home = createTempDirectory("unitv-emulator").toFile()
+    private val downloads = File(home, "downloads").apply { mkdir() }
+    private val appData = File(home, "data")
     private val installed = CopyOnWriteArrayList<ByteArray>()
+    private var installedVersion: Long? = null
     private var refusal: String? = null
 
-    private val emulator = emulator(MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it) })
-
-    private fun emulator(sha256: String) = Emulator(
-        isInstalled = { installed.isNotEmpty() },
+    private val emulator = Emulator(
+        installed = { installedVersion },
         install = {
             refusal?.let { reason -> throw IOException(reason) }
             installed += it.readBytes()
+            installedVersion = 7
         },
-        folder = { folder },
-        url = "${site.address}/download?id=${site.file("apk", apk).substringAfter("/d/").substringBefore('/')}",
-        sha256 = sha256,
+        shell = LocalShell(),
+        folder = { downloads },
+        release = "${site.address}/download?id=",
+        appData = appData.path,
     )
+
+    private val apk = publish(7)
+
+    private fun publish(version: Int, sha256: String? = null): ByteArray {
+        val apk = Random.nextBytes(200_000)
+        val digest = sha256 ?: MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it) }
+        site.file("unitv-jogos.apk", apk)
+        site.file("version.json", """{"versionCode":$version,"versionName":"1.0 ($version)","sha256":"$digest"}""".toByteArray())
+        return apk
+    }
 
     @AfterTest
     fun stop() {
         site.close()
-        folder.deleteRecursively()
+        home.deleteRecursively()
     }
 
-    private fun Emulator.end(): Map<String, Any?> {
-        start()
+    private val state get() = emulator.describe()["state"]
+    private val error get() = emulator.describe()["error"].toString()
+
+    private fun finish() {
+        emulator.start()
         val deadline = System.nanoTime() + 10_000_000_000
-        while (describe()["state"] in listOf("downloading", "installing")) {
-            assertTrue(System.nanoTime() < deadline, "still ${describe()}")
+        while (state in listOf("downloading", "installing")) {
+            assertTrue(System.nanoTime() < deadline, "still ${emulator.describe()}")
             Thread.sleep(5)
         }
-        assertEquals(emptyList(), folder.list().orEmpty().toList())
-        return describe()
+        assertEquals(emptyList(), downloads.list().orEmpty().toList())
     }
 
     @Test
     fun installsWhatItDownloads() {
-        assertEquals("missing", emulator.describe()["state"])
-        val end = emulator.end()
-        assertEquals(listOf<Any?>("installed", "", 200_000L, 200_000L), listOf("state", "error", "done", "total").map(end::get))
+        assertEquals("missing", state)
+        finish()
+        assertEquals("installed", state, error)
+        assertEquals(listOf<Any?>(200_000L, 200_000L), listOf("done", "total").map(emulator.describe()::get))
         assertContentEquals(apk, installed.single())
     }
 
     @Test
-    fun saysWhyItDidNotInstallAndTriesAgain() {
-        val other = emulator(sha256 = "00").end()
-        assertEquals("failed", other["state"])
-        assertTrue("não é o esperado" in other["error"].toString())
+    fun tellsOfANewVersionAndUpdates() {
+        installedVersion = 6
+        assertEquals("installed", state)
+        emulator.check()
+        assertEquals("outdated", state)
+        finish()
+        assertEquals("installed", state, error)
 
-        site.cutAt(100_000)
-        assertTrue("parou" in emulator.end()["error"].toString())
+        // It does not ask GitHub every time the tab opens.
+        publish(8)
+        emulator.check()
+        assertEquals("installed", state)
+        emulator.check(now = true)
+        assertEquals("outdated", state)
+
+        site.page = "Not Found"
+        emulator.check(now = true)
+        assertEquals("outdated", state)
+    }
+
+    @Test
+    fun saysWhyItDidNotInstallAndTriesAgain() {
+        publish(7, sha256 = "00")
+        finish()
+        assertEquals("failed", state)
+        assertTrue("não é o esperado" in error)
+
+        val good = publish(7)
+        site.cutAt(100_000, 100_000)
+        finish()
+        assertTrue("parou" in error)
+        site.cutAt()
         refusal = "INSTALL_FAILED_INSUFFICIENT_STORAGE"
-        assertTrue("INSUFFICIENT_STORAGE" in emulator.end()["error"].toString())
+        finish()
+        assertTrue("INSUFFICIENT_STORAGE" in error)
         assertEquals(0, installed.size)
 
         refusal = null
-        assertEquals("installed", emulator.end()["state"])
+        finish()
+        assertEquals("installed", state, error)
+        assertContentEquals(good, installed.single())
+    }
+
+    @Test
+    fun bringsTheProgressMadeInLemuroidOnce() {
+        val old = File(appData, "com.swordfish.lemuroid/files/saves/Mario.srm")
+        val new = File(appData, "io.github.marianovale.jogos/files/saves/Mario.srm")
+        old.parentFile.mkdirs()
+        old.writeText("fase 3")
+        finish()
+        assertEquals("fase 3", new.readText())
+
+        new.writeText("fase 4")
+        finish()
+        assertEquals("fase 4", new.readText())
+        assertEquals("fase 3", old.readText())
     }
 }
 

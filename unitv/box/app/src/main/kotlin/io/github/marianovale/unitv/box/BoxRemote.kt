@@ -48,8 +48,11 @@ object BoxRemote {
             Drive(),
             adb,
             Emulator(
-                isInstalled = { runCatching { app.packageManager.getPackageInfo(Emulator.PACKAGE, 0) }.isSuccess },
+                installed = {
+                    runCatching { app.packageManager.getPackageInfo(Emulator.PACKAGE, 0).longVersionCode }.getOrNull()
+                },
                 install = adb::install,
+                shell = adb,
                 folder = { app.cacheDir },
                 log = ::log,
             ),
