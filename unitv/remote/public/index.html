@@ -1214,11 +1214,14 @@
       function renderEmulator(emulator) {
         const { state, error, done, total } = emulator;
         const button = (text, action) =>
-          gameButton(text, `${text} Lemuroid`, "get", action);
+          gameButton(text, `${text} Jogos UniTV`, "get", action);
         const install = async () => {
           await api("POST", "/api/games/emulator");
           await watchDownloads();
         };
+        const open = button("Abrir na TV", () =>
+          api("POST", "/api/launch", { package: emulator.package }),
+        );
         const [note, ...rest] = {
           missing: () => [
             "emulador que roda os jogos",
@@ -1231,15 +1234,15 @@
           ],
           installing: () => ["instalando…"],
           failed: () => [error, button("Tentar de novo", install)],
-          installed: () => [
-            "instalado",
-            button("Abrir na TV", () =>
-              api("POST", "/api/launch", { package: emulator.package }),
-            ),
+          installed: () => ["instalado", open],
+          outdated: () => [
+            "há uma versão nova",
+            button("Atualizar", install),
+            open,
           ],
         }[state]();
         const name = el("div", { className: "name" }, [
-          el("div", { textContent: "Lemuroid" }),
+          el("div", { textContent: "Jogos UniTV" }),
         ]);
         if (state === "downloading")
           name.append(el("progress", { max: total || 1, value: done }));

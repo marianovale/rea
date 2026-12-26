@@ -1,0 +1,224 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 03:45:21 +0000
+Subject: [PATCH 3/4] Read the games from the Jogos folder and notice new ones
+
+Controle UniTV downloads games to it at any time, so the folder is looked at while the home screen is open and scanned when it changed.
+---
+ .../lemuroid/app/LemuroidApplicationModule.kt |  5 +--
+ .../shared/library/LibraryIndexScheduler.kt   | 12 ++++++
+ .../app/shared/library/LibraryIndexWork.kt    |  4 ++
+ .../lemuroid/app/tv/main/MainTVActivity.kt    | 20 ++++++++++
+ .../lib/storage/local/LocalGamesFolder.kt     | 39 +++++++++++++++++++
+ .../lib/storage/local/LocalStorageProvider.kt | 12 +-----
+ 6 files changed, 77 insertions(+), 15 deletions(-)
+ create mode 100644 retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalGamesFolder.kt
+
+diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/LemuroidApplicationModule.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/LemuroidApplicationModule.kt
+index 670caa37..0c12e0e6 100644
+--- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/LemuroidApplicationModule.kt
++++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/LemuroidApplicationModule.kt
+@@ -156,10 +156,7 @@ abstract class LemuroidApplicationModule {
+         @PerApp
+         @IntoSet
+         @JvmStatic
+-        fun localGameStorageProvider(
+-            context: Context,
+-            directoriesManager: DirectoriesManager,
+-        ): StorageProvider = LocalStorageProvider(context, directoriesManager)
++        fun localGameStorageProvider(context: Context): StorageProvider = LocalStorageProvider(context)
+ 
+         @Provides
+         @PerApp
+diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/library/LibraryIndexScheduler.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/library/LibraryIndexScheduler.kt
+index 89e39c70..1a24d5e9 100644
+--- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/library/LibraryIndexScheduler.kt
++++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/library/LibraryIndexScheduler.kt
+@@ -4,11 +4,23 @@ import android.content.Context
+ import androidx.work.ExistingWorkPolicy
+ import androidx.work.OneTimeWorkRequestBuilder
+ import androidx.work.WorkManager
++import com.swordfish.lemuroid.lib.storage.local.LocalGamesFolder
+ 
+ object LibraryIndexScheduler {
+     val CORE_UPDATE_WORK_ID: String = CoreUpdateWork::class.java.simpleName
+     val LIBRARY_INDEX_WORK_ID: String = LibraryIndexWork::class.java.simpleName
+ 
++    private var requestedFingerprint: String? = null
++
++    /** Scans the games folder if it is not the same as in the last scan. */
++    fun scheduleLibrarySyncIfChanged(applicationContext: Context) {
++        val fingerprint = LocalGamesFolder.fingerprint(applicationContext)
++        val known = listOf(requestedFingerprint, LocalGamesFolder.indexedFingerprint(applicationContext))
++        if (fingerprint in known) return
++        requestedFingerprint = fingerprint
++        scheduleLibrarySync(applicationContext)
++    }
++
+     fun scheduleLibrarySync(applicationContext: Context) {
+         WorkManager.getInstance(applicationContext)
+             .beginUniqueWork(
+diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/library/LibraryIndexWork.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/library/LibraryIndexWork.kt
+index 814b3ac4..590ffda9 100644
+--- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/library/LibraryIndexWork.kt
++++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/library/LibraryIndexWork.kt
+@@ -9,6 +9,7 @@ import com.swordfish.lemuroid.app.utils.android.createSyncForegroundInfo
+ import com.swordfish.lemuroid.lib.injection.AndroidWorkerInjection
+ import com.swordfish.lemuroid.lib.injection.WorkerKey
+ import com.swordfish.lemuroid.lib.library.LemuroidLibrary
++import com.swordfish.lemuroid.lib.storage.local.LocalGamesFolder
+ import dagger.Binds
+ import dagger.android.AndroidInjector
+ import dagger.multibindings.IntoMap
+@@ -38,7 +39,10 @@ class LibraryIndexWork(context: Context, workerParams: WorkerParameters) :
+         val result =
+             withContext(Dispatchers.IO) {
+                 kotlin.runCatching {
++                    // Taken first, so that a game that arrives meanwhile causes another scan.
++                    val fingerprint = LocalGamesFolder.fingerprint(applicationContext)
+                     lemuroidLibrary.indexLibrary()
++                    LocalGamesFolder.setIndexedFingerprint(applicationContext, fingerprint)
+                 }
+             }
+ 
+diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/main/MainTVActivity.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/main/MainTVActivity.kt
+index b28fd7a8..3f0a5d54 100644
+--- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/main/MainTVActivity.kt
++++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/main/MainTVActivity.kt
+@@ -16,6 +16,7 @@ import com.swordfish.lemuroid.app.mobile.feature.shortcuts.ShortcutsGenerator
+ import com.swordfish.lemuroid.app.shared.GameInteractor
+ import com.swordfish.lemuroid.app.shared.game.BaseGameActivity
+ import com.swordfish.lemuroid.app.shared.game.GameLauncher
++import com.swordfish.lemuroid.app.shared.library.LibraryIndexScheduler
+ import com.swordfish.lemuroid.app.shared.main.BusyActivity
+ import com.swordfish.lemuroid.app.shared.main.GameLaunchTaskHandler
+ import com.swordfish.lemuroid.app.tv.channel.ChannelUpdateWork
+@@ -34,7 +35,10 @@ import com.swordfish.lemuroid.lib.library.db.RetrogradeDatabase
+ import dagger.Provides
+ import dagger.android.ContributesAndroidInjector
+ import kotlinx.coroutines.DelicateCoroutinesApi
++import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.GlobalScope
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.withContext
+ import javax.inject.Inject
+ 
+ @OptIn(DelicateCoroutinesApi::class)
+@@ -62,6 +66,18 @@ class MainTVActivity : BaseTVActivity(), BusyActivity {
+         }
+ 
+         ensureLegacyStoragePermissionsIfNeeded()
++
++        // Games arrive from another app at any time, so there is no need to ask for a scan.
++        launchOnState(Lifecycle.State.RESUMED) {
++            while (true) {
++                if (hasLegacyPermissions()) {
++                    withContext(Dispatchers.IO) {
++                        runCatching { LibraryIndexScheduler.scheduleLibrarySyncIfChanged(applicationContext) }
++                    }
++                }
++                delay(GAMES_FOLDER_CHECK_MS)
++            }
++        }
+     }
+ 
+     override fun onActivityResult(
+@@ -101,6 +117,10 @@ class MainTVActivity : BaseTVActivity(), BusyActivity {
+         return result == PackageManager.PERMISSION_GRANTED
+     }
+ 
++    companion object {
++        private const val GAMES_FOLDER_CHECK_MS = 5_000L
++    }
++
+     @dagger.Module
+     abstract class Module {
+         @PerFragment
+diff --git a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalGamesFolder.kt b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalGamesFolder.kt
+new file mode 100644
+index 00000000..0e187d37
+--- /dev/null
++++ b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalGamesFolder.kt
+@@ -0,0 +1,39 @@
++package com.swordfish.lemuroid.lib.storage.local
++
++import android.content.Context
++import android.os.Environment
++import com.swordfish.lemuroid.lib.R
++import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
++import java.io.File
++
++/** The folder with the games: the one that the "Controle UniTV" app downloads them to, unless
++ *  another was chosen. */
++object LocalGamesFolder {
++    private const val DEFAULT_NAME = "Jogos"
++    private const val INDEXED_KEY = "indexed_games_folder"
++
++    fun get(context: Context): File {
++        val chosen =
++            SharedPreferencesHelper.getLegacySharedPreferences(context)
++                .getString(context.getString(R.string.pref_key_legacy_external_folder), null)
++        return if (chosen != null) File(chosen) else File(Environment.getExternalStorageDirectory(), DEFAULT_NAME)
++    }
++
++    /** Changes whenever a game is added, removed or replaced. */
++    fun fingerprint(context: Context): String {
++        val folder = get(context)
++        val files = folder.walk().filter { it.isFile && !it.name.startsWith(".") }.map { "${it.path}:${it.length()}" }
++        return "$folder:${files.sorted().joinToString("\n").hashCode()}"
++    }
++
++    /** The fingerprint that the folder had when its games were last indexed. */
++    fun indexedFingerprint(context: Context): String? =
++        SharedPreferencesHelper.getLegacySharedPreferences(context).getString(INDEXED_KEY, null)
++
++    fun setIndexedFingerprint(
++        context: Context,
++        fingerprint: String,
++    ) {
++        SharedPreferencesHelper.getLegacySharedPreferences(context).edit().putString(INDEXED_KEY, fingerprint).apply()
++    }
++}
+diff --git a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalStorageProvider.kt b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalStorageProvider.kt
+index eb5f41bd..631cb7f3 100644
+--- a/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalStorageProvider.kt
++++ b/retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/storage/local/LocalStorageProvider.kt
+@@ -28,9 +28,7 @@ import com.swordfish.lemuroid.common.kotlin.isZipped
+ import com.swordfish.lemuroid.lib.R
+ import com.swordfish.lemuroid.lib.library.db.entity.DataFile
+ import com.swordfish.lemuroid.lib.library.db.entity.Game
+-import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
+ import com.swordfish.lemuroid.lib.storage.BaseStorageFile
+-import com.swordfish.lemuroid.lib.storage.DirectoriesManager
+ import com.swordfish.lemuroid.lib.storage.RomFiles
+ import com.swordfish.lemuroid.lib.storage.StorageFile
+ import com.swordfish.lemuroid.lib.storage.StorageProvider
+@@ -42,7 +40,6 @@ import java.util.zip.ZipInputStream
+ 
+ class LocalStorageProvider(
+     private val context: Context,
+-    private val directoriesManager: DirectoriesManager,
+ ) : StorageProvider {
+     override val id: String = "local"
+ 
+@@ -54,19 +51,12 @@ class LocalStorageProvider(
+ 
+     override val enabledByDefault = true
+ 
+-    override fun listBaseStorageFiles(): Flow<List<BaseStorageFile>> =
+-        walkDirectory(getExternalFolder() ?: directoriesManager.getInternalRomsDirectory())
++    override fun listBaseStorageFiles(): Flow<List<BaseStorageFile>> = walkDirectory(LocalGamesFolder.get(context))
+ 
+     override fun getStorageFile(baseStorageFile: BaseStorageFile): StorageFile? {
+         return DocumentFileParser.parseDocumentFile(context, baseStorageFile)
+     }
+ 
+-    private fun getExternalFolder(): File? {
+-        val prefString = context.getString(R.string.pref_key_legacy_external_folder)
+-        val preferenceManager = SharedPreferencesHelper.getLegacySharedPreferences(context)
+-        return preferenceManager.getString(prefString, null)?.let { File(it) }
+-    }
+-
+     private fun walkDirectory(rootDirectory: File): Flow<List<BaseStorageFile>> =
+         flow {
+             val directories = mutableListOf(rootDirectory)

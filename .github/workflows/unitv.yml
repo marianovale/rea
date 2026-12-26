@@ -3,9 +3,9 @@ name: UniTV
 on:
   push:
     branches: [main]
-    paths: ["unitv/**", ".github/workflows/unitv.yml"]
+    paths: ["unitv/**", "!unitv/jogos/**", ".github/workflows/unitv.yml"]
   pull_request:
-    paths: ["unitv/**", ".github/workflows/unitv.yml"]
+    paths: ["unitv/**", "!unitv/jogos/**", ".github/workflows/unitv.yml"]
   workflow_dispatch:
 
 permissions:

@@ -25,8 +25,8 @@ class Game(val name: String, val files: List<GameFile>) {
 
 private class Console(val folder: String, val title: String, vararg val otherNames: String)
 
-// The folders are the names Lemuroid looks for in a game's path, which is how it
-// tells the console of a disc or of a game it does not know. People may name
+// The folders are the names the emulator looks for in a game's path, which is how
+// it tells the console of a disc or of a game it does not know. People may name
 // theirs after the console instead.
 private val CONSOLES = listOf(
     Console("atari2600", "Atari 2600", "atari"),
@@ -38,11 +38,8 @@ private val CONSOLES = listOf(
     Console("sms", "Master System"),
     Console("md", "Mega Drive", "genesis", "segagenesis"),
     Console("nes", "Nintendo (NES)", "nintendo", "nintendinho"),
-    Console("n64", "Nintendo 64"),
-    Console("nds", "Nintendo DS", "ds"),
     Console("pce", "PC Engine", "turbografx16"),
     Console("psx", "PlayStation 1", "playstation", "ps1", "psone"),
-    Console("psp", "PSP"),
     Console("scd", "Sega CD", "megacd"),
     Console("snes", "Super Nintendo"),
 )

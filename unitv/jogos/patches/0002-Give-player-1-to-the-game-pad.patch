@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 03:45:21 +0000
+Subject: [PATCH 2/4] Give player 1 to the game pad
+
+Android lists keyboards, which many remotes' receivers are, before game pads. Any pad that Lemuroid can use now starts enabled.
+---
+ .../lemuroid/app/shared/input/InputDeviceManager.kt   | 11 ++++++++++-
+ .../lemuroiddevice/LemuroidInputDeviceGamePad.kt      | 11 +----------
+ 2 files changed, 11 insertions(+), 11 deletions(-)
+
+diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/input/InputDeviceManager.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/input/InputDeviceManager.kt
+index cf41d626..11f870bb 100644
+--- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/input/InputDeviceManager.kt
++++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/input/InputDeviceManager.kt
+@@ -237,7 +237,16 @@ class InputDeviceManager(
+                 .filterNotNull()
+                 .filter { it.getLemuroidInputDevice().isSupported() }
+                 .filter { it.name !in BLACKLISTED_DEVICES }
+-                .sortedBy { it.controllerNumber }
++                // What has sticks goes first, and keyboards, which have no controller number (0), last.
++                // Android takes many remotes' receivers for keyboards, or even for pads, and one of
++                // them would be player 1 in place of the pad.
++                .sortedWith(
++                    compareBy(
++                        { !it.supportsSource(InputDevice.SOURCE_JOYSTICK) },
++                        { it.controllerNumber == 0 },
++                        { it.controllerNumber },
++                    ),
++                )
+         }.getOrNull() ?: listOf()
+     }
+ 
+diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/input/lemuroiddevice/LemuroidInputDeviceGamePad.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/input/lemuroiddevice/LemuroidInputDeviceGamePad.kt
+index 72c909f8..16e092dc 100644
+--- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/input/lemuroiddevice/LemuroidInputDeviceGamePad.kt
++++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/input/lemuroiddevice/LemuroidInputDeviceGamePad.kt
+@@ -45,9 +45,7 @@ class LemuroidInputDeviceGamePad(private val device: InputDevice) : LemuroidInpu
+         return defaultBinding
+     }
+ 
+-    override fun isEnabledByDefault(appContext: Context): Boolean {
+-        return device.supportsAllKeys(MINIMAL_KEYS_DEFAULT_ENABLED)
+-    }
++    override fun isEnabledByDefault(appContext: Context): Boolean = true
+ 
+     override fun getSupportedShortcuts(): List<GameShortcutType> = GameShortcutType.values().toList()
+ 
+@@ -85,13 +83,6 @@ class LemuroidInputDeviceGamePad(private val device: InputDevice) : LemuroidInpu
+                 KeyEvent.KEYCODE_BUTTON_Y,
+             )
+ 
+-        private val MINIMAL_KEYS_DEFAULT_ENABLED =
+-            MINIMAL_SUPPORTED_KEYS +
+-                inputKeysOf(
+-                    KeyEvent.KEYCODE_BUTTON_START,
+-                    KeyEvent.KEYCODE_BUTTON_SELECT,
+-                )
+-
+         private val CUSTOMIZABLE_KEYS: List<RetroKey> =
+             retroKeysOf(
+                 KeyEvent.KEYCODE_BUTTON_A,

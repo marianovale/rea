@@ -12,7 +12,7 @@
 
     <!-- Newer Androids hide the other apps unless they are named here. -->
     <queries>
-        <package android:name="com.swordfish.lemuroid" />
+        <package android:name="io.github.marianovale.jogos" />
     </queries>
 
     <application

@@ -1,0 +1,479 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 03:45:21 +0000
+Subject: [PATCH 1/4] Name, sign and present the app as Jogos UniTV
+
+It installs beside Lemuroid, opens only on its TV screens and is numbered and signed by the workflow that builds it.
+---
+ lemuroid-app/build.gradle.kts                 | 29 ++++---
+ lemuroid-app/src/main/AndroidManifest.xml     | 10 +--
+ .../lemuroid/app/tv/shared/TVHelper.kt        | 20 +----
+ .../src/main/res/drawable/jogos_banner.xml    | 25 ++++++
+ .../drawable/lemuroid_launcher_foreground.xml | 83 +++----------------
+ .../drawable/lemuroid_launcher_monochrome.xml | 43 +++-------
+ .../src/main/res/values-pt-rBR/strings.xml    | 24 +++---
+ lemuroid-app/src/main/res/values/strings.xml  | 20 ++---
+ 8 files changed, 97 insertions(+), 157 deletions(-)
+ create mode 100644 lemuroid-app/src/main/res/drawable/jogos_banner.xml
+
+diff --git a/lemuroid-app/build.gradle.kts b/lemuroid-app/build.gradle.kts
+index 741cef46..8a171f53 100644
+--- a/lemuroid-app/build.gradle.kts
++++ b/lemuroid-app/build.gradle.kts
+@@ -8,11 +8,16 @@ plugins {
+     id("org.jetbrains.kotlin.plugin.compose")
+ }
+ 
++// Named and signed by the workflow in github.com/marianovale/rea that builds this version. Without
++// the key, the APK is signed with Lemuroid's debug one.
++val keystorePath: String? = System.getenv("UNITV_KEYSTORE")
++val build = System.getenv("UNITV_BUILD")?.toIntOrNull() ?: 1
++
+ android {
+     defaultConfig {
+-        versionCode = 252
+-        versionName = "1.17.0" // Always remember to update Cores Tag!
+-        applicationId = "com.swordfish.lemuroid"
++        versionCode = build
++        versionName = "${System.getenv("UNITV_JOGOS_VERSION") ?: "dev"} ($build)"
++        applicationId = "io.github.marianovale.jogos"
+     }
+     flavorDimensions += listOf("opensource", "cores")
+ 
+@@ -84,24 +89,28 @@ android {
+         }
+ 
+         maybeCreate("release").apply {
+-            storeFile = file("$rootDir/release.jks")
+-            keyAlias = "lemuroid"
+-            storePassword = "lemuroid"
+-            keyPassword = "lemuroid"
++            if (keystorePath != null) {
++                // A password pasted into a secret often carries a trailing newline.
++                val password = System.getenv("UNITV_KEYSTORE_PASSWORD")?.trim()
++                storeFile = file(keystorePath)
++                keyAlias = "unitv"
++                storePassword = password
++                keyPassword = password
++            }
+         }
+     }
+ 
+     buildTypes {
+         getByName("release") {
+             isMinifyEnabled = true
+-            signingConfig = signingConfigs["release"]
++            signingConfig = signingConfigs[if (keystorePath != null) "release" else "debug"]
+             proguardFiles(getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro")
+-            resValue("string", "lemuroid_name", "Lemuroid")
++            resValue("string", "lemuroid_name", "Jogos UniTV")
+         }
+         getByName("debug") {
+             applicationIdSuffix = ".debug"
+             versionNameSuffix = "-DEBUG"
+-            resValue("string", "lemuroid_name", "LemuroiDebug")
++            resValue("string", "lemuroid_name", "Jogos UniTV (debug)")
+         }
+     }
+ 
+diff --git a/lemuroid-app/src/main/AndroidManifest.xml b/lemuroid-app/src/main/AndroidManifest.xml
+index ed9b150c..0f426949 100644
+--- a/lemuroid-app/src/main/AndroidManifest.xml
++++ b/lemuroid-app/src/main/AndroidManifest.xml
+@@ -29,7 +29,7 @@
+     <application
+         android:name="com.swordfish.lemuroid.app.LemuroidApplication"
+         android:allowBackup="true"
+-        android:banner="@mipmap/ic_banner"
++        android:banner="@drawable/jogos_banner"
+         android:icon="@mipmap/lemuroid_launcher"
+         android:isGame="true"
+         android:label="@string/lemuroid_name"
+@@ -40,12 +40,7 @@
+         android:theme="@style/LemuroidMaterialTheme">
+         <activity
+             android:name="com.swordfish.lemuroid.app.mobile.feature.main.MainActivity"
+-            android:exported="true">
+-            <intent-filter>
+-                <action android:name="android.intent.action.MAIN" />
+-                <category android:name="android.intent.category.LAUNCHER" />
+-            </intent-filter>
+-        </activity>
++            android:exported="false" />
+ 
+         <activity
+             android:name="com.swordfish.lemuroid.app.shared.game.ExternalGameLauncherActivity"
+@@ -102,6 +97,7 @@
+             android:theme="@style/LemuroidLeanbackTheme">
+             <intent-filter>
+                 <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
+                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+             </intent-filter>
+             <intent-filter>
+diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/shared/TVHelper.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/shared/TVHelper.kt
+index 6d20e5ed..df82f9da 100644
+--- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/shared/TVHelper.kt
++++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/tv/shared/TVHelper.kt
+@@ -6,23 +6,9 @@ import android.os.Environment
+ 
+ object TVHelper {
+     fun isSAFSupported(context: Context): Boolean {
+-        val packageManager = context.packageManager
+-
+-        val isStandardHardware =
+-            listOf(
+-                !packageManager.hasSystemFeature("android.hardware.type.television"),
+-                !packageManager.hasSystemFeature("android.hardware.type.watch"),
+-                !packageManager.hasSystemFeature("android.hardware.type.automotive"),
+-            ).all { it }
+-
+-        val isNotLegacyStorage =
+-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !Environment.isExternalStorageLegacy()
+-
+-        return isStandardHardware || isNotLegacyStorage
++        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !Environment.isExternalStorageLegacy()
+     }
+ 
+-    fun isTV(context: Context): Boolean {
+-        val packageManager = context.packageManager
+-        return packageManager.hasSystemFeature("android.hardware.type.television")
+-    }
++    // This version is only for a TV box, and some do not tell Android that they are one.
++    fun isTV(context: Context): Boolean = true
+ }
+diff --git a/lemuroid-app/src/main/res/drawable/jogos_banner.xml b/lemuroid-app/src/main/res/drawable/jogos_banner.xml
+new file mode 100644
+index 00000000..05a70b8a
+--- /dev/null
++++ b/lemuroid-app/src/main/res/drawable/jogos_banner.xml
+@@ -0,0 +1,25 @@
++<!-- 320x180 Android TV home-screen banner. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="320dp"
++    android:height="180dp"
++    android:viewportWidth="320"
++    android:viewportHeight="180">
++    <path
++        android:fillColor="#101418"
++        android:pathData="M0,0H320V180H0Z" />
++    <group
++        android:translateX="17"
++        android:translateY="34">
++        <path
++            android:fillColor="#00C64E"
++            android:fillType="evenOdd"
++            android:pathData="M36,38H72C80,38 84,44 86,52L89,66C90.5,73 82,77 77.5,71.5L71,64H37L30.5,71.5C26,77 17.5,73 19,66L22,52C24,44 28,38 36,38ZM37,45V49H33V53H37V57H41V53H45V49H41V45ZM65,51.4A2.6,2.6 0,1 0,65 56.6A2.6,2.6 0,1 0,65 51.4ZM72,45.4A2.6,2.6 0,1 0,72 50.6A2.6,2.6 0,1 0,72 45.4Z" />
++    </group>
++    <!-- JOGOS -->
++    <path
++        android:pathData="M159,72V96A12,12 0,0 1,135 96 M169,84A12,12 0,0 1,193 84V96A12,12 0,0 1,169 96Z M227,82A12,12 0,0 0,203 84V96A12,12 0,0 0,227 96V92H217 M237,84A12,12 0,0 1,261 84V96A12,12 0,0 1,237 96Z M294,80C292,74 288,72 283,72C276,72 272,76 272,81C272,93 295,87 295,99C295,104 291,108 283,108C277,108 273,105 271,100"
++        android:strokeWidth="7"
++        android:strokeColor="#FFFFFF"
++        android:strokeLineCap="round"
++        android:strokeLineJoin="round" />
++</vector>
+diff --git a/lemuroid-app/src/main/res/drawable/lemuroid_launcher_foreground.xml b/lemuroid-app/src/main/res/drawable/lemuroid_launcher_foreground.xml
+index 3dbd50c6..eafb7c46 100644
+--- a/lemuroid-app/src/main/res/drawable/lemuroid_launcher_foreground.xml
++++ b/lemuroid-app/src/main/res/drawable/lemuroid_launcher_foreground.xml
+@@ -1,75 +1,16 @@
+ <vector xmlns:android="http://schemas.android.com/apk/res/android"
+     android:width="108dp"
+     android:height="108dp"
+-    android:viewportWidth="127.064445"
+-    android:viewportHeight="127.064445">
+-  <group android:translateX="6.3532224"
+-      android:translateY="6.3532224">
+-    <path
+-        android:pathData="M37.671,57.065m-12.926,0a12.926,12.926 0,1 1,25.852 0a12.926,12.926 0,1 1,-25.852 0"
+-        android:strokeWidth="1.11160922"
+-        android:fillColor="#000000"
+-        android:fillType="evenOdd"
+-        android:fillAlpha="1"/>
+-    <path
+-        android:pathData="M76.47,57.065m-12.926,0a12.926,12.926 0,1 1,25.852 0a12.926,12.926 0,1 1,-25.852 0"
+-        android:fillColor="#000000"
+-        android:fillAlpha="1"
+-        android:fillType="evenOdd"/>
+-    <path
+-        android:pathData="m74.169,52.749c0,-1.267 1.024,-2.298 2.295,-2.298 1.27,0 2.293,1.031 2.293,2.298 0,1.269 -1.022,2.299 -2.293,2.299C75.193,55.047 74.169,54.018 74.169,52.749Z"
+-        android:strokeWidth="0.66750008"
+-        android:fillColor="#ffffff"
+-        android:strokeColor="#00000000"
+-        android:fillAlpha="1"
+-        android:fillType="evenOdd"/>
+-    <path
+-        android:pathData="m74.169,60.613c0,-1.267 1.024,-2.298 2.295,-2.298 1.27,0 2.293,1.031 2.293,2.298 0,1.269 -1.022,2.299 -2.293,2.299 -1.271,-0.001 -2.295,-1.03 -2.295,-2.299z"
+-        android:strokeWidth="0.66750008"
+-        android:fillColor="#ffffff"
+-        android:strokeColor="#00000000"
+-        android:fillAlpha="1"
+-        android:fillType="evenOdd"/>
+-    <path
+-        android:pathData="m78.185,56.748c0,-1.267 1.024,-2.298 2.295,-2.298 1.27,0 2.293,1.031 2.293,2.298 0,1.269 -1.022,2.299 -2.293,2.299 -1.271,-0.001 -2.295,-1.03 -2.295,-2.299z"
+-        android:strokeWidth="0.66750008"
+-        android:fillColor="#ffffff"
+-        android:strokeColor="#00000000"
+-        android:fillAlpha="1"
+-        android:fillType="evenOdd"/>
+-    <path
+-        android:pathData="m70.154,56.748c0,-1.267 1.024,-2.298 2.295,-2.298 1.27,0 2.293,1.031 2.293,2.298 0,1.269 -1.022,2.299 -2.293,2.299C71.178,59.046 70.154,58.017 70.154,56.748Z"
+-        android:strokeWidth="0.66750008"
+-        android:fillColor="#ffffff"
+-        android:strokeColor="#00000000"
+-        android:fillAlpha="1"
+-        android:fillType="evenOdd"/>
+-    <path
+-        android:pathData="m66.69,77.868c0,4.554 -3.692,8.246 -8.246,8.246h-2.506c-4.553,0 -8.246,-3.692 -8.246,-8.246v0c0,-4.554 3.693,-8.246 8.246,-8.246h2.506c4.554,0 8.246,3.692 8.246,8.246z"
+-        android:strokeAlpha="0.5"
+-        android:strokeWidth="1.11160922"
+-        android:fillColor="#ffffff"
+-        android:fillType="evenOdd"
+-        android:fillAlpha="0.5"/>
+-    <path
+-        android:pathData="m52.039,76.689c-0.794,-0.93 -0.441,-1.691 0.78,-1.691l8.512,0c1.223,0 1.574,0.761 0.78,1.692l-3.594,4.213c-0.794,0.93 -2.092,0.93 -2.886,0z"
+-        android:strokeAlpha="0.5"
+-        android:fillColor="#000000"
+-        android:fillAlpha="0.5"
+-        android:fillType="evenOdd"/>
+-    <path
+-        android:pathData="M35.54,51.05l3.999,0l0,11.998l-3.999,0z"
+-        android:strokeAlpha="1"
+-        android:strokeWidth="0"
+-        android:fillColor="#ffffff"
+-        android:fillAlpha="1"
+-        android:strokeColor="#00000000"/>
+-    <path
+-        android:pathData="M43.539,55.05l-0,3.999l-11.998,0l-0,-3.999z"
+-        android:strokeAlpha="1"
+-        android:strokeWidth="0"
+-        android:fillColor="#ffffff"
+-        android:fillAlpha="1"
+-        android:strokeColor="#00000000"/>
+-  </group>
++    android:viewportWidth="108"
++    android:viewportHeight="108">
++    <group
++        android:pivotX="54"
++        android:pivotY="54"
++        android:scaleX="0.8"
++        android:scaleY="0.8">
++        <path
++            android:fillColor="#FFFFFF"
++            android:fillType="evenOdd"
++            android:pathData="M36,38H72C80,38 84,44 86,52L89,66C90.5,73 82,77 77.5,71.5L71,64H37L30.5,71.5C26,77 17.5,73 19,66L22,52C24,44 28,38 36,38ZM37,45V49H33V53H37V57H41V53H45V49H41V45ZM65,51.4A2.6,2.6 0,1 0,65 56.6A2.6,2.6 0,1 0,65 51.4ZM72,45.4A2.6,2.6 0,1 0,72 50.6A2.6,2.6 0,1 0,72 45.4Z" />
++    </group>
+ </vector>
+diff --git a/lemuroid-app/src/main/res/drawable/lemuroid_launcher_monochrome.xml b/lemuroid-app/src/main/res/drawable/lemuroid_launcher_monochrome.xml
+index 248bc915..2ffa3238 100644
+--- a/lemuroid-app/src/main/res/drawable/lemuroid_launcher_monochrome.xml
++++ b/lemuroid-app/src/main/res/drawable/lemuroid_launcher_monochrome.xml
+@@ -1,33 +1,16 @@
+-<vector
+-    xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:name="vector"
+-    android:width="127dp"
+-    android:height="127dp"
+-    android:viewportWidth="127"
+-    android:viewportHeight="127">
+-    <group android:name="group">
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="108dp"
++    android:height="108dp"
++    android:viewportWidth="108"
++    android:viewportHeight="108">
++    <group
++        android:pivotX="54"
++        android:pivotY="54"
++        android:scaleX="0.8"
++        android:scaleY="0.8">
+         <path
+-            android:name="path"
+-            android:pathData="M 82.813 50.5 C 79.385 50.5 76.111 51.858 73.688 54.281 C 71.264 56.704 69.906 59.979 69.906 63.406 C 69.906 66.833 71.264 70.139 73.688 72.563 C 76.111 74.986 79.385 76.344 82.813 76.344 C 86.24 76.344 89.546 74.986 91.969 72.563 C 94.392 70.139 95.75 66.833 95.75 63.406 C 95.75 59.979 94.392 56.704 91.969 54.281 C 89.546 51.858 86.24 50.5 82.813 50.5 Z M 82.813 56.813 C 84.082 56.813 85.125 57.827 85.125 59.094 C 85.125 60.363 84.084 61.406 82.813 61.406 C 81.541 61.405 80.531 60.363 80.531 59.094 C 80.531 57.827 81.541 56.813 82.813 56.813 Z M 78.813 60.813 C 80.082 60.813 81.094 61.827 81.094 63.094 C 81.094 64.363 80.084 65.406 78.813 65.406 C 77.541 65.405 76.5 64.363 76.5 63.094 C 76.5 61.827 77.541 60.813 78.813 60.813 Z M 86.844 60.813 C 88.114 60.813 89.125 61.827 89.125 63.094 C 89.125 64.363 88.115 65.406 86.844 65.406 C 85.573 65.405 84.531 64.363 84.531 63.094 C 84.531 61.827 85.573 60.813 86.844 60.813 Z M 82.813 64.656 C 84.082 64.656 85.125 65.702 85.125 66.969 C 85.125 68.238 84.084 69.25 82.813 69.25 C 81.541 69.249 80.531 68.238 80.531 66.969 C 80.531 65.702 81.541 64.656 82.813 64.656 Z"
+-            android:fillColor="#000"
+-            android:strokeWidth="1"/>
+-        <path
+-            android:name="path_1"
+-            android:pathData="M 73.043 84.221 C 73.043 88.775 69.351 92.467 64.797 92.467 L 62.291 92.467 C 57.738 92.467 54.045 88.775 54.045 84.221 C 54.045 79.667 57.738 75.975 62.291 75.975 L 64.797 75.975 C 69.351 75.975 73.043 79.667 73.043 84.221 Z"
+-            android:fillColor="#000"
+-            android:fillAlpha="0.5"
+-            android:strokeWidth="1"
+-            android:fillType="evenOdd"/>
+-        <path
+-            android:name="path_2"
+-            android:pathData="M 58.392 83.042 C 57.598 82.112 57.951 81.351 59.172 81.351 L 67.684 81.351 C 68.907 81.351 69.258 82.112 68.464 83.043 L 64.87 87.256 C 64.076 88.186 62.778 88.186 61.984 87.256 L 58.392 83.042 Z"
+-            android:fillColor="#000"
+-            android:strokeWidth="1"
+-            android:fillType="evenOdd"/>
+-        <path
+-            android:name="path_3"
+-            android:pathData="M 44.031 50.5 C 42.683 50.5 41.329 50.703 40.031 51.125 C 37.435 51.968 35.166 53.605 33.563 55.813 C 31.957 58.02 31.094 60.677 31.094 63.406 C 31.094 66.135 31.957 68.823 33.563 71.031 C 35.166 73.239 37.435 74.876 40.031 75.719 C 42.626 76.563 45.436 76.563 48.031 75.719 C 50.627 74.876 52.865 73.239 54.469 71.031 C 56.074 68.823 56.938 66.135 56.938 63.406 C 56.938 60.677 56.074 58.02 54.469 55.813 C 52.865 53.605 50.627 51.968 48.031 51.125 C 46.734 50.703 45.38 50.5 44.031 50.5 Z M 41.906 57.406 L 45.906 57.406 L 45.906 61.406 L 49.906 61.406 L 49.906 65.406 L 45.906 65.406 L 45.906 69.406 L 41.906 69.406 L 41.906 65.406 L 37.906 65.406 L 37.906 61.406 L 41.906 61.406 L 41.906 57.406 Z"
+-            android:fillColor="#000"
+-            android:strokeWidth="1"/>
++            android:fillColor="#000000"
++            android:fillType="evenOdd"
++            android:pathData="M36,38H72C80,38 84,44 86,52L89,66C90.5,73 82,77 77.5,71.5L71,64H37L30.5,71.5C26,77 17.5,73 19,66L22,52C24,44 28,38 36,38ZM37,45V49H33V53H37V57H41V53H45V49H41V45ZM65,51.4A2.6,2.6 0,1 0,65 56.6A2.6,2.6 0,1 0,65 51.4ZM72,45.4A2.6,2.6 0,1 0,72 50.6A2.6,2.6 0,1 0,72 45.4Z" />
+     </group>
+ </vector>
+diff --git a/lemuroid-app/src/main/res/values-pt-rBR/strings.xml b/lemuroid-app/src/main/res/values-pt-rBR/strings.xml
+index f12ae043..0222aca9 100644
+--- a/lemuroid-app/src/main/res/values-pt-rBR/strings.xml
++++ b/lemuroid-app/src/main/res/values-pt-rBR/strings.xml
+@@ -51,7 +51,7 @@
+     <string name="settings_bios_category_detected">Detectado</string>
+     <string name="settings_bios_category_not_detected">Suportado</string>
+     <string name="settings_title_reset_settings">Redefinição de fábrica</string>
+-    <string name="settings_description_reset_settings">Redefinir Lemuroid para suas configurações de fábrica</string>
++    <string name="settings_description_reset_settings">Redefinir Jogos UniTV para suas configurações de fábrica</string>
+     <string name="settings_title_advanced_settings">Configurações avançadas</string>
+     <string name="settings_description_advanced_settings">Exibir configurações avançadas</string>
+     <string name="settings_title_low_latency_audio">Preferir áudio com baixa latência</string>
+@@ -63,7 +63,7 @@
+     <string name="settings_title_enable_device_rumble">Vibração do dispositivo</string>
+     <string name="settings_description_enable_device_rumble">Quando nenhum controle estiver conectado vibrar o dispositivo</string>
+     <string name="reset_settings_warning_message_title">Você tem certeza?</string>
+-    <string name="reset_settings_warning_message_description">Isto redefinirá o Lemuroid às suas configurações de fábrica. Salvamentos e Estados serão preservados.</string>
++    <string name="reset_settings_warning_message_description">Isto redefinirá o Jogos UniTV às suas configurações de fábrica. Salvamentos e Estados serão preservados.</string>
+     <string name="settings_title_save_sync">Salvamento em Nuvem</string>
+     <string name="settings_description_save_sync">Faça \'backup\' e sincronize seus salvamentos na nuvem</string>
+     <string name="settings_save_sync_refresh">Sincronização Manual</string>
+@@ -81,13 +81,13 @@
+     <string name="game_context_menu_restart">Reiniciar</string>
+     <string name="game_context_menu_create_shortcut">Fixar na tela inicial</string>
+     <string name="home_notification_title">Ativar notificações</string>
+-    <string name="home_notification_message">O Lemuroid usa notificações para informar quando um jogo ou uma operação está rodando em segundo plano.</string>
++    <string name="home_notification_message">O Jogos UniTV usa notificações para informar quando um jogo ou uma operação está rodando em segundo plano.</string>
+     <string name="home_notification_action">Ativar</string>
+     <string name="home_microphone_title">Ativar microfone</string>
+     <string name="home_microphone_message">Os jogos de Nintendo DS podem usar o microfone para algumas funções.</string>
+     <string name="home_microphone_action">Ativar</string>
+     <string name="home_empty_title">Selecionar diretório das ROMs</string>
+-    <string name="home_empty_message">Lemuroid precisa verificar um diretório contendo arquivos da ROM.\nIsto pode levar alguns minutos.</string>
++    <string name="home_empty_message">Jogos UniTV precisa verificar um diretório contendo arquivos da ROM.\nIsto pode levar alguns minutos.</string>
+     <string name="home_empty_action">Selecione o diretório</string>
+     <string name="home_notification_desmume_deprecated_title">DeSmuME se aposentando em breve</string>
+     <string name="home_notification_desmume_deprecated_message">Salve no jogo, mude para melonDS, e seu progresso será transferido. Salve os estados permanecem vinculados ao DeSmuME.</string>
+@@ -123,13 +123,13 @@
+     <string name="game_running_notification_title_alternative">O jogo está em execução</string>
+     <string name="game_running_notification_message">Certifique-se de salvar o seu progresso</string>
+     <string name="game_loader_error_gl_incompatible">Este Núcleo requer uma versão OpenGL ES que não é suportada pelo seu dispositivo.</string>
+-    <string name="game_loader_error_load_game">Algo ruim aconteceu durante o carregamento da sua partida. Certifique-se de que a ROM é suportada pelo Lemuroid e escaneie seus jogos.</string>
++    <string name="game_loader_error_load_game">Algo ruim aconteceu durante o carregamento da sua partida. Certifique-se de que a ROM é suportada pelo Jogos UniTV e escaneie seus jogos.</string>
+     <string name="game_loader_error_save">Algo ruim aconteceu com o seu arquivo salvo. Se o problema persistir, tente desativar o salvamento automático.</string>
+     <string name="game_loader_error_unsupported_architecture">Este Núcleo não é suportado pelo seu dispositivo.</string>
+     <string name="game_loader_error_generic">Parece que o núcleo do Libretro teve um problema inesperado. Se for persistente, tente o seguinte:\n
+         \n\u2022 Desative o salvamento automático e execute o jogo novamente
+-        \n\u2022 Vá nas configurações do Android e limpe o cache do Lemuroid
+-        \n\u2022 Vá nas configurações do Lemuroid e execute a formatação de fábrica
++        \n\u2022 Vá nas configurações do Android e limpe o cache do Jogos UniTV
++        \n\u2022 Vá nas configurações do Jogos UniTV e execute a formatação de fábrica
+         \n\n Se nenhuma das opções acima funcionar, pode ser possível que este jogo/núcleo não seja compatível com este dispositivo.
+     </string>
+     <string name="game_loader_error_missing_bios">Parece que você está faltando a BIOS necessária, coloque-a no diretório das suas ROMs e tente novamente. Arquivos necessários: %1$s</string>
+@@ -156,18 +156,18 @@
+     <string name="game_interactory_busy">Aguarde a conclusão das operações pendentes</string>
+     <string name="mobile_settings_help">Ajuda</string>
+     <string name="mobile_settings_support">Apoie-nos</string>
+-    <string name="lemuroid_help_content"><![CDATA[        <b>&#8226;Como eu uso o Lemuroid?</b><br/>
+-        Copie todas as suas ROMs para um diretório no seu dispositivo e selecione-o dentro do Lemuroid. Esse diretório pode ter subdiretórios. Após a conclusão da digitalização, você deve ver seus jogos.<br/><br/>
++    <string name="lemuroid_help_content"><![CDATA[        <b>&#8226;Como eu uso o Jogos UniTV?</b><br/>
++        Copie todas as suas ROMs para um diretório no seu dispositivo e selecione-o dentro do Jogos UniTV. Esse diretório pode ter subdiretórios. Após a conclusão da digitalização, você deve ver seus jogos.<br/><br/>
+         <b>&#8226;Por que meus jogos não são detectados?</b><br/>
+         Se seus jogos estiverem comprimidos, tente descompactá-los. Se isso não funcionar, tente colocar ROMs em diretórios separados, um para cada sistema com os seguintes nomes: $SYSTEMS.
+     ]]></string>
+     <string name="lemuroid_crash_disclamer">Parece que o núcleo do Libretro teve um problema inesperado. Se for persistente, tente o seguinte:\n
+         \n\u2022 Desative o salvamento automático e execute o jogo novamente
+-        \n\u2022 Vá nas configurações do Android e limpe o cache do Lemuroid
+-        \n\u2022 Vá nas configurações do Lemuroid e execute a formatação de fábrica
++        \n\u2022 Vá nas configurações do Android e limpe o cache do Jogos UniTV
++        \n\u2022 Vá nas configurações do Jogos UniTV e execute a formatação de fábrica
+         \n\n Se nenhuma das opções acima funcionar, pode ser possível que este jogo/núcleo não seja compatível com este dispositivo.
+     </string>
+-    <string name="error_message_incompatible_state">Este estado de salvamento não é compatível com a versão principal atual. Por favor, carregue o último salvamento no jogo ou use uma versão anterior do Lemuroid.</string>
++    <string name="error_message_incompatible_state">Este estado de salvamento não é compatível com a versão principal atual. Por favor, carregue o último salvamento no jogo ou use uma versão anterior do Jogos UniTV.</string>
+     <string name="shader_filter_names_auto">Automático</string>
+     <string name="shader_filter_names_sharp">Nítido</string>
+     <string name="shader_filter_names_smooth">Suavização</string>
+diff --git a/lemuroid-app/src/main/res/values/strings.xml b/lemuroid-app/src/main/res/values/strings.xml
+index db1ee0bd..b96b2326 100644
+--- a/lemuroid-app/src/main/res/values/strings.xml
++++ b/lemuroid-app/src/main/res/values/strings.xml
+@@ -60,7 +60,7 @@
+     <string name="settings_bios_category_not_detected">Supported</string>
+ 
+     <string name="settings_title_reset_settings">Factory reset</string>
+-    <string name="settings_description_reset_settings">Reset Lemuroid to its factory settings</string>
++    <string name="settings_description_reset_settings">Reset Jogos UniTV to its factory settings</string>
+ 
+     <string name="settings_title_advanced_settings">Advanced settings</string>
+     <string name="settings_description_advanced_settings">Display advanced settings</string>
+@@ -77,7 +77,7 @@
+     <string name="settings_description_enable_device_rumble">When no controller is connected vibrate the device instead</string>
+ 
+     <string name="reset_settings_warning_message_title">Are you sure?</string>
+-    <string name="reset_settings_warning_message_description">This will reset Lemuroid to its factory settings. Saves and States will be preserved.</string>
++    <string name="reset_settings_warning_message_description">This will reset Jogos UniTV to its factory settings. Saves and States will be preserved.</string>
+ 
+     <string name="settings_title_save_sync">Cloud saves</string>
+     <string name="settings_description_save_sync">Back up and Sync your saves on the cloud</string>
+@@ -98,7 +98,7 @@
+     <string name="game_context_menu_create_shortcut">Pin to launcher</string>
+ 
+     <string name="home_notification_title">Enable notifications</string>
+-    <string name="home_notification_message">Lemuroid uses notifications to let you know when a game or operation is running in background.</string>
++    <string name="home_notification_message">Jogos UniTV uses notifications to let you know when a game or operation is running in background.</string>
+     <string name="home_notification_action">Enable</string>
+ 
+     <string name="home_microphone_title">Enable microphone</string>
+@@ -106,7 +106,7 @@
+     <string name="home_microphone_action">Enable</string>
+ 
+     <string name="home_empty_title">Select ROMs directory</string>
+-    <string name="home_empty_message">Lemuroid needs to scan a directory containing ROM files.\nThis might take up to a few minutes.</string>
++    <string name="home_empty_message">Jogos UniTV needs to scan a directory containing ROM files.\nThis might take up to a few minutes.</string>
+     <string name="home_empty_action">Select Directory</string>
+ 
+     <string name="home_notification_desmume_deprecated_title">DeSmuME is being retired</string>
+@@ -152,14 +152,14 @@
+     <string name="game_running_notification_message">Make sure to save your progress</string>
+ 
+     <string name="game_loader_error_gl_incompatible">This Core requires an OpenGL ES version which is not supported by your device.</string>
+-    <string name="game_loader_error_load_game">Something bad happened while loading your game. Make sure the ROM is supported by Lemuroid and rescan your games.</string>
++    <string name="game_loader_error_load_game">Something bad happened while loading your game. Make sure the ROM is supported by Jogos UniTV and rescan your games.</string>
+     <string name="game_loader_error_save">Something bad happened with your save file. If the issue persists, try disabling auto-save.</string>
+     <string name="game_loader_error_unsupported_architecture">This Core is not supported by your device.</string>
+ 
+     <string name="game_loader_error_generic">Something bad happened. Try the following:\n
+         \n\u2022 Disable auto-save and re-run the game
+         \n\u2022 Go into Android settings and clear the app cache
+-        \n\u2022 Go into Lemuroid settings and perform a Factory Reset
++        \n\u2022 Go into Jogos UniTV settings and perform a Factory Reset
+         \n\nIf none of the above works, it might be possible that this Game/Core is not supported by this device.
+     </string>
+ 
+@@ -201,8 +201,8 @@
+     <string name="mobile_settings_help">Help</string>
+     <string name="mobile_settings_support">Support</string>
+     <string name="lemuroid_help_content"><![CDATA[
+-        <b>&#8226;How do I use Lemuroid?</b><br/>
+-        Copy all your ROMs files into a directory on your device and select it within Lemuroid. This directory is allowed to have subdirectories. After the scan completes you should see your games.<br/><br/>
++        <b>&#8226;How do I use Jogos UniTV?</b><br/>
++        Copy all your ROMs files into a directory on your device and select it within Jogos UniTV. This directory is allowed to have subdirectories. After the scan completes you should see your games.<br/><br/>
+         <b>&#8226;Why aren\'t my games detected?</b><br/>
+         If your games are compressed, try uncompressing them. If this doesn\'t work try putting ROMs into separate directories, one for each system with the following names: $SYSTEMS.
+     ]]></string>
+@@ -210,11 +210,11 @@
+     <string name="lemuroid_crash_disclamer">It looks like the Libretro core has experienced an unexpected issue. If it\'s persistent please try the following:\n
+         \n\u2022 Disable auto-save and re-run the game
+         \n\u2022 Go into Android settings and clear the app cache
+-        \n\u2022 Go into Lemuroid settings and perform a Factory Reset
++        \n\u2022 Go into Jogos UniTV settings and perform a Factory Reset
+         \n\n If none of the above works, it might be possible that this Game/Core is not supported by this device.
+     </string>
+ 
+-    <string name="error_message_incompatible_state">This save state is not compatible with the current core version. Please load the latest in-game save or use a previous Lemuroid version.</string>
++    <string name="error_message_incompatible_state">This save state is not compatible with the current core version. Please load the latest in-game save or use a previous Jogos UniTV version.</string>
+ 
+     <string name="shader_filter_names_auto">Auto</string>
+     <string name="shader_filter_names_sharp">Sharp</string>
