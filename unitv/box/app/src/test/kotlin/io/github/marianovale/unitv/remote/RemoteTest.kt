@@ -1,11 +1,16 @@
 package io.github.marianovale.unitv.remote
 
+import io.github.marianovale.unitv.games.Drive
+import io.github.marianovale.unitv.games.FakeDrive
+import io.github.marianovale.unitv.games.Games
+import io.github.marianovale.unitv.games.LocalShell
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.ServerSocket
 import java.net.URL
 import kotlin.concurrent.thread
+import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -227,7 +232,6 @@ class ShellDeviceTest {
         val report = ShellDevice(shell).diagnose().lines()
         assertEquals("Modo rápido: iniciando", report.first())
         assertTrue("Processos: 123 00:42 com.android.commands.monkey" in report)
-        assertTrue("Arquivo hosts: (nada)" in report)
         assertTrue(shell.commands.all { it.endsWith("2>&1; true") })
     }
 
@@ -321,9 +325,13 @@ class ShellDeviceTest {
 
 class HttpServerTest {
     private val shell = FakeShell()
+    private val home = createTempDirectory("unitv-api").toFile()
+    private val drive = FakeDrive()
+    private var gamesFolder: String? = null
     private val server = HttpServer(
         Api(
             ShellDevice(shell),
+            Games(Drive(drive.address), LocalShell(), { home }, { 5L }, { gamesFolder }, { gamesFolder = it }, "$home/Jogos"),
             token = { "secret" },
             html = { "<html>remote</html>".toByteArray() },
         ),
@@ -331,7 +339,11 @@ class HttpServerTest {
     ).start()
 
     @AfterTest
-    fun stop() = server.close()
+    fun stop() {
+        server.close()
+        drive.close()
+        home.deleteRecursively()
+    }
 
     private fun call(method: String, path: String, body: String? = null, token: String? = "secret"): Pair<Int, String> {
         val connection = URL("http://127.0.0.1:${server.localPort}$path").openConnection() as HttpURLConnection
@@ -371,6 +383,33 @@ class HttpServerTest {
         val (status, body) = call("POST", "/api/key", "{\"key\":\"home\"}")
         assertEquals(502, status)
         assertEquals("cmd: not found", JSONObject(body).getString("error"))
+    }
+
+    @Test
+    fun servesTheGames() {
+        assertTrue(JSONObject(call("GET", "/api/games").second).isNull("folder"))
+        drive.folder("jogos", "Crash.chd" to drive.file("crash", ByteArray(3)))
+        val link = "https://drive.google.com/drive/folders/jogos"
+        val (status, body) = call("POST", "/api/games/folder", "{\"link\":\"$link?usp=sharing\"}")
+        assertEquals(200, status, body)
+        val list = JSONObject(body)
+        assertEquals(link, list.getString("folder"))
+        assertEquals(5, list.getLong("free"))
+        val console = list.getJSONArray("consoles").getJSONObject(0)
+        val game = console.getJSONArray("games").getJSONObject(0)
+        assertEquals("Crash" to "drive", game.getString("name") to game.getString("state"))
+        assertEquals(400, call("POST", "/api/games/folder", "{\"link\":\"oi\"}").first)
+
+        assertEquals(400, call("POST", "/api/games/download", "{\"id\":\"other\"}").first)
+        assertEquals("{\"ok\":true}", call("POST", "/api/games/download", "{\"id\":\"crash\"}").second)
+        val job = JSONObject(call("GET", "/api/games/downloads").second).getJSONArray("games")
+        assertEquals("crash", job.getJSONObject(0).getString("id"))
+        assertEquals("{\"ok\":true}", call("POST", "/api/games/remove", "{\"id\":\"crash\"}").second)
+        assertEquals(0, JSONObject(call("GET", "/api/games/downloads").second).getJSONArray("games").length())
+
+        gamesFolder = "closed"
+        val closed = JSONObject(call("POST", "/api/games/reload").second)
+        assertTrue("não achou" in closed.getString("error"), closed.toString())
     }
 
     // Phone browsers open spare connections and leave them idle; those must

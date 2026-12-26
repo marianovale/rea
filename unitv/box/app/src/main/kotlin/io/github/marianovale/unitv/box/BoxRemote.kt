@@ -1,7 +1,12 @@
 package io.github.marianovale.unitv.box
 
 import android.content.Context
+import android.os.Environment
+import android.os.StatFs
 import android.util.Log
+import io.github.marianovale.unitv.games.Drive
+import io.github.marianovale.unitv.games.GameException
+import io.github.marianovale.unitv.games.Games
 import io.github.marianovale.unitv.remote.Api
 import io.github.marianovale.unitv.remote.HttpServer
 import io.github.marianovale.unitv.remote.ShellDevice
@@ -10,7 +15,8 @@ import java.net.NetworkInterface
 import java.security.SecureRandom
 
 // Everything the remote needs, owned once per app process: the adb session
-// to the box itself, the device driver, and the HTTP server for the phone.
+// to the box itself, the device driver, the games, and the HTTP server for the
+// phone.
 // RemoteService starts it; MainActivity only reads it.
 object BoxRemote {
     const val PORT = 8787
@@ -37,7 +43,19 @@ object BoxRemote {
             log = ::log,
         )
         val html = app.assets.open("index.html").use { it.readBytes() }
-        val api = Api(device, token = { token(app) }, html = { html })
+        val games = Games(
+            Drive(),
+            adb,
+            partsFolder = {
+                app.getExternalFilesDir("downloads")
+                    ?: throw GameException("O armazenamento do box ainda não está pronto. Tente de novo em um minuto.")
+            },
+            freeBytes = { StatFs(Environment.getExternalStorageDirectory().path).availableBytes },
+            savedFolder = { prefs(app).getString("games_folder", null) },
+            saveFolder = { prefs(app).edit().putString("games_folder", it).apply() },
+            log = ::log,
+        )
+        val api = Api(device, games, token = { token(app) }, html = { html })
         val server = HttpServer(api, PORT, log = ::log).start()
         adb.connect()
         device.startFastKeys()
@@ -83,7 +101,10 @@ object BoxRemote {
     }
 
     // Runs on a background thread: it calls the box's shell.
-    fun diagnose(): String = running?.device?.diagnose() ?: "O serviço do controle não está rodando."
+    fun diagnose(context: Context): String = listOf(
+        GamepadReport.describe(context),
+        running?.device?.diagnose() ?: "O serviço do controle não está rodando.",
+    ).joinToString("\n")
 
     fun update(context: Context) {
         val adb = running?.adb ?: return

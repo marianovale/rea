@@ -53,7 +53,7 @@ class MainActivity : Activity() {
             diagnostics = getString(R.string.diagnosing)
             render()
             thread(name = "diagnose", isDaemon = true) {
-                val report = BoxRemote.diagnose()
+                val report = BoxRemote.diagnose(this)
                 runOnUiThread {
                     diagnostics = report
                     render()

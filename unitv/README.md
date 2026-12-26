@@ -139,6 +139,30 @@ Em **Settings → Secrets and variables → Actions** do repositório, crie
   do Mac. Sem isso, os toques do iPhone chegavam em rajadas, mais de 20 s
   depois (versões 1.0 a 1.2).
 
+### Jogos
+
+A aba **Jogos** da página do celular traz jogos de uma pasta do Google Drive
+para o box, sem pen drive. Ela só aparece com o app do box, que é quem guarda os
+arquivos.
+
+1. No Drive, crie uma pasta e, dentro dela, uma subpasta por console: `snes`,
+   `nes`, `md` (Mega Drive), `gb`, `gbc`, `gba`, `psx` (PlayStation 1), `n64`,
+   `fbneo` (fliperama).
+2. Compartilhe a pasta como **Qualquer pessoa com o link** e cole o link na aba.
+   Quem tem o link vê a pasta, então deixe só jogos nela.
+3. Toque em **Baixar**. O box baixa direto do Drive, um jogo de cada vez, e o
+   celular pode ser fechado. Se a internet cair, ele continua de onde parou.
+
+Os jogos ficam em `/sdcard/Jogos/<console>/`. **Apagar** tira o jogo só do box.
+Jogos de PS1 podem ser um arquivo `.chd` ou `.pbp`, ou `.cue` + `.bin`, que a aba
+mostra e baixa como um jogo só. O app sempre deixa 300 MB livres no box.
+
+O app lê a pasta como um navegador sem conta, porque o box não tem conta do
+Google. O download vai primeiro para a pasta do próprio app e só entra em
+`Jogos` completo; quem move o arquivo é o ADB, já que um app comum não pode
+escrever ali. Se o Google limitar um arquivo baixado muitas vezes, a aba mostra o
+aviso dele.
+
 ### Atualizar pela TV
 
 Na tela do app, **Atualizar** baixa a versão mais nova do GitHub e instala por
@@ -159,9 +183,14 @@ do conversor ou da caixa, não do box.
 
 ### Diagnóstico pela TV
 
-**Diagnóstico** mostra na TV como as teclas estão sendo apertadas (ou por que o
-modo rápido não iniciou), os processos do injetor e do monkey, se o box resolve
-`localhost`, o arquivo `hosts` e a memória.
+**Diagnóstico** mostra na TV:
+
+- **Controle de jogo**, **USB** e **Bluetooth**: se o Android reconhece um
+  controle, o que está ligado nas portas USB e se o box tem Bluetooth. Um
+  controle que aparece em USB mas não em "Controle de jogo" tem cabo bom e falta
+  de driver; se não aparece em nenhum, o cabo pode ser só de carga.
+- Como as teclas estão sendo apertadas (ou por que o modo rápido não iniciou),
+  os processos do injetor e do monkey e a memória.
 
 ### Se ficar lento
 

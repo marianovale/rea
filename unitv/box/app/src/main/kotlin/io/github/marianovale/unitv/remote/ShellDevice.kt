@@ -30,6 +30,9 @@ interface Shell {
     fun reconnect(): String
 }
 
+// Text as a single word of a shell command.
+fun String.shellQuoted(): String = "'" + replace("'", "'\\''") + "'"
+
 // A long-running command on the box.
 interface ShellProcess : AutoCloseable {
     // Whether the command has ended.
@@ -310,9 +313,9 @@ class ShellDevice(
         }
     }
 
-    // What the TV shows under "Diagnóstico": how keys are pressed, then what the
-    // box says about the helpers, name resolution and memory. Kept short so
-    // that all of it fits on the screen.
+    // What the TV shows under "Diagnóstico" about the keys: how they are pressed,
+    // then what the box says about the helpers and memory. Kept short so that
+    // all of it fits on the screen.
     fun diagnose(): String = buildString {
         append("Modo rápido: ").append(if (fastKeysReady) "pronto ($helper)" else fastKeysError.ifEmpty { "iniciando" })
         if (fastKeysReady && injectorError.isNotEmpty()) append("\nInjetor: ").append(injectorError)
@@ -341,12 +344,9 @@ class ShellDevice(
         const val FIRST_RETRY_MS = 15_000L
         const val LAST_RETRY_MS = 600_000L
 
-        // Monkey only starts if "localhost" resolves, hence the name and the
-        // hosts file. The brackets keep grep from finding itself.
+        // The brackets keep grep from finding itself.
         val DIAGNOSTICS = listOf(
             "Processos" to "ps -A -o pid,etime,args | grep -E '[m]onkey|[I]njector'",
-            "localhost" to "ping -c 1 -W 1 localhost | head -1",
-            "Arquivo hosts" to "cat /system/etc/hosts",
             "Memória" to "grep -E '^(Mem(Total|Available)|Swap(Total|Free)):' /proc/meminfo",
         )
 

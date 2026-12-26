@@ -8,6 +8,7 @@ import io.github.marianovale.unitv.injector.Injector
 import io.github.marianovale.unitv.remote.KeyLink
 import io.github.marianovale.unitv.remote.Shell
 import io.github.marianovale.unitv.remote.ShellProcess
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.ConnectException
@@ -58,17 +59,31 @@ class LocalAdb(private val keyDir: File, private val port: Int = 5555) : Shell {
     }
 
     override fun run(command: String): String {
-        val response = try {
-            ready().shell(command)
+        // Decoded only once complete: a packet can end in the middle of an
+        // accented letter.
+        val output = ByteArrayOutputStream()
+        val errors = ByteArrayOutputStream()
+        val exitCode = try {
+            ready().openShell(command).use { stream ->
+                var exit: AdbShellPacket.Exit? = null
+                while (exit == null) {
+                    when (val packet = stream.read()) {
+                        is AdbShellPacket.StdOut -> output.write(packet.payload)
+                        is AdbShellPacket.StdError -> errors.write(packet.payload)
+                        is AdbShellPacket.Exit -> exit = packet
+                    }
+                }
+                exit.payload[0].toInt()
+            }
         } catch (error: IOException) {
             lost(error)
             throw error
         }
-        if (response.exitCode != 0) {
-            val message = response.errorOutput.ifBlank { response.output }.trim()
-            throw IOException(message.ifEmpty { "exit code ${response.exitCode}" })
+        if (exitCode != 0) {
+            val message = errors.toString().ifBlank { output.toString() }.trim()
+            throw IOException(message.ifEmpty { "exit code $exitCode" })
         }
-        return response.output
+        return output.toString()
     }
 
     override fun start(command: String): ShellProcess {
