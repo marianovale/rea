@@ -21,8 +21,11 @@ android {
         // The UniTV V10 runs Android 10.
         minSdk = 29
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5"
+        // CI numbers each build, so the in-app updater can tell which is newer.
+        // Local builds fall back to the last hand-set number.
+        val build = System.getenv("UNITV_BUILD")?.toIntOrNull()
+        versionCode = if (build != null) 100 + build else 8
+        versionName = providers.gradleProperty("unitvVersion").get() + (build?.let { " ($it)" } ?: "")
     }
 
     signingConfigs {

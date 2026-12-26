@@ -119,12 +119,40 @@ Em **Settings → Secrets and variables → Actions** do repositório, crie
   é o mesmo que já acontecia com o servidor no Mac.
 - O serviço fica em primeiro plano (com uma notificação), para o Android não
   fechá-lo quando falta memória, e mantém o Wi-Fi do box fora do modo de
-  economia de energia.
+  economia de energia e o processador acordado com a tela apagada. Sem isso, o
+  box some da rede ao dormir e nada pela rede consegue acordá-lo.
+- As teclas `sleep` e `wakeup` apagam e acendem a tela sem alternar, para
+  comandos de voz. O repouso do botão de energia do controle do V10 desliga a
+  rede, então só o infravermelho acorda o box depois dele.
 - O monkey sobe em segundo plano quando o app abre; até ele responder, as
   teclas vão por `input keyevent` (cerca de 1 s cada no UniTV V10).
 - A conexão com o celular fica aberta entre um toque e outro, como no servidor
   do Mac. Sem isso, os toques do iPhone chegavam em rajadas, mais de 20 s
   depois (versões 1.0 a 1.2).
+
+### Atualizar pela TV
+
+Na tela do app, **Atualizar** baixa a versão mais nova do GitHub e instala por
+cima, sem computador. O workflow `UniTV` publica cada build da `main`
+assinado com a chave do repositório na release `unitv-box-latest`, e o app
+instala pelo próprio ADB. O Android só aceita uma atualização assinada com a
+mesma chave. A primeira versão com esse botão (1.7) ainda precisa ser
+instalada pelo computador.
+
+### Áudio óptico
+
+**Áudio óptico: sempre ativo** (o padrão) mantém a saída óptica ligada com um
+sinal inaudível. Sem isso, o Android desliga a saída alguns segundos depois de
+o som parar, e um conversor óptico → RCA perde o sinal e dá um pulso quando o
+som volta. Toque no botão para voltar ao modo normal. Com um conversor
+estéreo, deixe a saída digital do box em PCM. O chiado com o box desligado vem
+do conversor ou da caixa, não do box.
+
+### Diagnóstico pela TV
+
+**Diagnóstico** mostra na TV os processos do monkey, quem escuta na porta
+1080, o nome do box e a memória livre, além do motivo quando o modo rápido
+não sobe.
 
 ### Se ficar lento
 

@@ -15,5 +15,11 @@
     <string name="keys_starting">Teclas: iniciando o modo rápido (até lá, modo lento).</string>
     <string name="keys_slow">Teclas: modo lento (o modo rápido não iniciou: %1$s).</string>
     <string name="last_key">Última tecla: %1$s.</string>
+    <string name="diagnose">Diagnóstico</string>
+    <string name="diagnosing">Coletando diagnóstico…</string>
+    <string name="update">Atualizar</string>
+    <string name="keep_audio_on">Áudio óptico: sempre ativo</string>
+    <string name="keep_audio_off">Áudio óptico: normal</string>
+    <string name="version">Versão %1$s</string>
     <string name="status_server_failed">O servidor não iniciou: %1$s</string>
 </resources>

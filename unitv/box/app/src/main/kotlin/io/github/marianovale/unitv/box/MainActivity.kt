@@ -13,6 +13,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import io.github.marianovale.unitv.R
+import kotlin.concurrent.thread
 
 // The screen on the TV: whether the remote is ready and a QR code with the
 // link for the phone. Opening it once also enables the start-on-boot.
@@ -25,10 +26,13 @@ class MainActivity : Activity() {
         }
     }
     private var shownLink: String? = null
+    private var diagnostics = ""
 
     private lateinit var status: TextView
     private lateinit var link: TextView
     private lateinit var qr: ImageView
+    private lateinit var details: TextView
+    private lateinit var audioButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,12 +40,33 @@ class MainActivity : Activity() {
         status = findViewById(R.id.status)
         link = findViewById(R.id.link)
         qr = findViewById(R.id.qr)
+        details = findViewById(R.id.details)
         findViewById<Button>(R.id.new_link).setOnClickListener {
             BoxRemote.newToken(this)
             render()
         }
         findViewById<Button>(R.id.reconnect).setOnClickListener {
             BoxRemote.reconnect()
+            render()
+        }
+        findViewById<Button>(R.id.diagnose).setOnClickListener {
+            diagnostics = getString(R.string.diagnosing)
+            render()
+            thread(name = "diagnose", isDaemon = true) {
+                val report = BoxRemote.diagnose()
+                runOnUiThread {
+                    diagnostics = report
+                    render()
+                }
+            }
+        }
+        audioButton = findViewById(R.id.keep_audio)
+        audioButton.setOnClickListener {
+            BoxRemote.setKeepAudio(this, !BoxRemote.keepAudio(this))
+            render()
+        }
+        findViewById<Button>(R.id.update).setOnClickListener {
+            BoxRemote.update(this)
             render()
         }
         RemoteService.start(this)
@@ -66,6 +91,11 @@ class MainActivity : Activity() {
             shownLink = first
             qr.setImageBitmap(first?.let(::qrCode))
         }
+        audioButton.text = getString(if (BoxRemote.keepAudio(this)) R.string.keep_audio_on else R.string.keep_audio_off)
+        val version = packageManager.getPackageInfo(packageName, 0).versionName
+        details.text = listOf(getString(R.string.version, version), Updater.status, diagnostics)
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
     }
 
     private fun statusText(): String {

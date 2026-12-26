@@ -3,7 +3,9 @@ package io.github.marianovale.unitv.box
 import dadb.AdbKeyPair
 import dadb.AdbShellPacket
 import dadb.Dadb
+import dadb.InstallResult
 import io.github.marianovale.unitv.remote.Shell
+import io.github.marianovale.unitv.remote.ShellProcess
 import java.io.File
 import java.io.IOException
 import java.net.ConnectException
@@ -65,20 +67,57 @@ class LocalAdb(private val keyDir: File, private val port: Int = 5555) : Shell {
         return response.output
     }
 
-    override fun start(command: String): AutoCloseable {
+    override fun start(command: String): ShellProcess {
         val stream = try {
             ready().openShell(command)
         } catch (error: IOException) {
             lost(error)
             throw error
         }
-        // Read and discard output so the command never blocks on a full pipe.
-        thread(name = "adb-shell", isDaemon = true) {
-            runCatching {
-                while (stream.read() !is AdbShellPacket.Exit) Unit
+        val process = object : ShellProcess {
+            @Volatile override var exited = false
+            private val printed = StringBuilder()
+
+            override val output: String
+                get() = synchronized(printed) { printed.toString() }
+
+            fun append(bytes: ByteArray) = synchronized(printed) {
+                printed.append(String(bytes))
+                if (printed.length > 4_000) printed.delete(0, printed.length - 2_000)
+            }
+
+            override fun close() {
+                runCatching { stream.close() }
             }
         }
-        return AutoCloseable { runCatching { stream.close() } }
+        // Keep reading so the command never blocks on a full pipe, and keep
+        // the end of what it prints for error messages.
+        thread(name = "adb-shell", isDaemon = true) {
+            try {
+                while (true) {
+                    when (val packet = stream.read()) {
+                        is AdbShellPacket.Exit -> break
+                        else -> process.append(packet.payload)
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                process.exited = true
+            }
+        }
+        return process
+    }
+
+    // Installs an APK over this app. The app is stopped once Android swaps
+    // it, so this may not return.
+    fun install(apk: File) {
+        val result = try {
+            ready().install(apk, "-r")
+        } catch (error: IOException) {
+            lost(error)
+            throw error
+        }
+        if (result is InstallResult.Failure) throw IOException(result.reason.trim())
     }
 
     private fun ready(): Dadb {
