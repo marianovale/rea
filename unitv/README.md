@@ -163,6 +163,28 @@ Google. O download vai primeiro para a pasta do próprio app e só entra em
 escrever ali. Se o Google limitar um arquivo baixado muitas vezes, a aba mostra o
 aviso dele.
 
+O **Lemuroid**, no alto da aba, é o emulador que roda os jogos. **Instalar**
+baixa a versão 1.17.0 do GitHub do projeto, confere se é o arquivo esperado e
+instala pelo ADB do box. Depois, toque em **Abrir na TV** e, no Lemuroid, escolha
+a pasta `Jogos` em **Selecione o diretório**. Na primeira vez que roda um
+console, ele ainda baixa o que falta para aquele console.
+
+### Controle de Xbox
+
+O driver do V10 reconhece o controle do Xbox Series X (045e:0b12) ligado por
+cabo USB, mas nenhum botão chega e ele fica piscando. Desde a versão 1.12, o app
+faz um controle de Xbox One ou Series funcionar no box inteiro, não só nos jogos
+(falta confirmar no V10).
+
+O injetor resolve isso lendo a porta USB no lugar do driver
+(`injector/Gamepads.kt`). Ele manda ao controle os comandos de ligar que o Linux
+atual e o Moonlight mandam (`XboxPad.kt`) e mostra os botões ao Android como um
+controle de Xbox 360 (`VirtualPad.kt`, pelo `/dev/uhid`), porque o Android 10 não
+conhece os botões dos controles novos. Só o usuário do ADB pode fazer as duas
+coisas, então o controle depende do app aberto e do modo rápido. Se a leitura
+falhar três vezes, o controle volta para o driver do box; tire e ponha o cabo
+para tentar de novo. O V10 não tem Bluetooth.
+
 ### Atualizar pela TV
 
 Na tela do app, **Atualizar** baixa a versão mais nova do GitHub e instala por
@@ -188,9 +210,13 @@ do conversor ou da caixa, não do box.
 - **Controle de jogo**, **USB** e **Bluetooth**: se o Android reconhece um
   controle, o que está ligado nas portas USB e se o box tem Bluetooth. Um
   controle que aparece em USB mas não em "Controle de jogo" tem cabo bom e falta
-  de driver; se não aparece em nenhum, o cabo pode ser só de carga.
+  de driver; se não aparece em nenhum, o cabo pode ser só de carga. Um controle
+  de Xbox aparece em "Controle de jogo" como "Microsoft X-Box 360 pad".
+- **Leitura do controle**: como o app está lendo o controle de Xbox, quantas
+  vezes ele já disse seus botões, o último erro e o começo das primeiras
+  mensagens que mandou. Aperte alguns botões antes de abrir.
 - Como as teclas estão sendo apertadas (ou por que o modo rápido não iniciou),
-  os processos do injetor e do monkey e a memória.
+  os processos do injetor e do monkey, a versão do Linux e a memória.
 
 ### Se ficar lento
 

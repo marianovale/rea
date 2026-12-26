@@ -145,8 +145,8 @@ class LocalAdb(private val keyDir: File, private val port: Int = 5555) : Shell {
         return link
     }
 
-    // Installs an APK over this app. The app is stopped once Android swaps
-    // it, so this may not return.
+    // Installs an app, or updates it. When it is this one, Android stops it once
+    // it is swapped, so this may not return.
     fun install(apk: File) {
         val result = try {
             ready().install(apk, "-r")

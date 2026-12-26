@@ -5,6 +5,7 @@ import android.view.InputDevice
 import android.view.InputEvent
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import kotlin.system.exitProcess
 
 // Presses keys on the box. It runs outside the app, with `app_process` and as
 // adb's `shell` user, because only that user may inject input into other apps;
@@ -13,6 +14,8 @@ import android.view.KeyEvent
 // "ERROR ...", so the app can use it in place of monkey. Unlike monkey it opens
 // no network port: monkey binds to whatever "localhost" resolves to, and on the
 // UniTV V10 the hosts file that defines it can go missing.
+//
+// It also keeps the game controllers working; "gamepads" answers how they are.
 object Injector {
     @JvmStatic
     fun main(args: Array<String>) {
@@ -23,12 +26,17 @@ object Injector {
             return
         }
         reply("READY")
+        val gamepads = Gamepads().apply { start() }
         while (true) {
-            val command = readLine() ?: return
+            val command = readLine()?.trim() ?: exitProcess(0)
             reply(
                 try {
-                    input.run(command.trim())
-                    "OK"
+                    if (command == "gamepads") {
+                        "OK ${gamepads.describe()}"
+                    } else {
+                        input.run(command)
+                        "OK"
+                    }
                 } catch (error: Throwable) {
                     "ERROR ${describe(error)}"
                 },
@@ -41,7 +49,7 @@ object Injector {
         System.out.flush()
     }
 
-    private fun describe(error: Throwable): String {
+    internal fun describe(error: Throwable): String {
         val cause = generateSequence(error) { it.cause }.last()
         return "${cause.javaClass.simpleName}: ${cause.message}".replace('\n', ' ')
     }

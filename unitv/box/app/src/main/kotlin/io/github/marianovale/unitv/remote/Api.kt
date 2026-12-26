@@ -31,6 +31,7 @@ class Api(
         "GET /api/games/downloads" to { _ -> JSONObject(games.downloads()) },
         "POST /api/games/download" to { body -> games.download(body.string("id")); OK },
         "POST /api/games/remove" to { body -> games.remove(body.string("id")); OK },
+        "POST /api/games/emulator" to { _ -> games.emulator.start(); OK },
     )
 
     fun handle(method: String, path: String, headers: Map<String, String>, body: ByteArray): Response {
