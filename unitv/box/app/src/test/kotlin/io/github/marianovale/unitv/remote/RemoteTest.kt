@@ -55,6 +55,7 @@ private class FakeShell : Shell {
     var stopped = 0
     var failRun: String? = null
     var monkeyExits = false
+    var bindFailsOn = emptySet<Int>()
 
     override fun run(command: String): String {
         commands += command
@@ -71,9 +72,14 @@ private class FakeShell : Shell {
 
     override fun start(command: String): ShellProcess {
         started += command
+        val cannotBind = bindFailsOn.any { command.endsWith(" $it") }
         return object : ShellProcess {
-            override val exited get() = monkeyExits
-            override val output get() = if (monkeyExits) "args: --port 1080\nError: address already in use\n" else ""
+            override val exited get() = monkeyExits || cannotBind
+            override val output get() = when {
+                cannotBind -> "Error binding to network socket.\n"
+                monkeyExits -> "args: --port 1080\nError: address already in use\n"
+                else -> ""
+            }
 
             override fun close() {
                 stopped += 1
@@ -123,11 +129,14 @@ class ShellDeviceTest {
     fun startsMonkeyWhenNoneIsListening() {
         val shell = FakeShell()
         val monkey = FakeMonkey()
-        var connects = 0
+        // Nothing listens until monkey is started, and then only after a retry.
+        var connectsAfterStart = 0
         val device = ShellDevice(
             shell,
             pause = {},
-            connectMonkey = { _, _, _ -> if (++connects <= 2) throw IOException("refused") else monkey },
+            connectMonkey = { _, _, _ ->
+                if (shell.started.isEmpty() || ++connectsAfterStart < 2) throw IOException("refused") else monkey
+            },
         )
 
         assertTrue(device.ensureMonkey())
@@ -166,6 +175,35 @@ class ShellDeviceTest {
         assertEquals(false, device.ensureMonkey())
         assertEquals("monkey exited: Error: address already in use", device.fastKeysError)
         assertEquals(1, shell.stopped)
+    }
+
+    @Test
+    fun movesToAnotherPortWhenMonkeyCannotBind() {
+        val shell = FakeShell().apply { bindFailsOn = setOf(1080) }
+        val monkey = FakeMonkey()
+        val device = ShellDevice(
+            shell,
+            pause = {},
+            connectMonkey = { _, port, _ ->
+                if (port == 21080 && "monkey --port 21080" in shell.started) monkey else throw IOException("refused")
+            },
+        )
+        assertTrue(device.ensureMonkey())
+        assertEquals(listOf("monkey --port 1080", "monkey --port 21080"), shell.started)
+        device.key("up")
+        assertEquals("press KEYCODE_DPAD_UP", monkey.sent.last())
+    }
+
+    @Test
+    fun reportsWhenNoPortCanBeBound() {
+        val shell = FakeShell().apply { bindFailsOn = MONKEY_PORTS.toSet() }
+        val device = ShellDevice(shell, pause = {}, connectMonkey = { _, _, _ -> throw IOException("refused") })
+        assertEquals(false, device.ensureMonkey())
+        assertEquals(
+            "monkey could not open ports 1080, 21080, 31080: Error binding to network socket.",
+            device.fastKeysError,
+        )
+        assertEquals(3, shell.stopped)
     }
 
     @Test
