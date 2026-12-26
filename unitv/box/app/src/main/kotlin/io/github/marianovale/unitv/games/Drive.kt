@@ -5,8 +5,6 @@ import org.jsoup.nodes.Document
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
-import java.net.CookieManager
-import java.net.CookiePolicy
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -33,7 +31,7 @@ class Drive(private val site: String = "https://drive.google.com", private val r
     }
 
     fun folder(id: String): Folder {
-        val connection = request("$site/embeddedfolderview?id=$id", CookieManager())
+        val connection = request("$site/embeddedfolderview?id=$id")
         val page = try {
             when (connection.responseCode) {
                 200 -> page(connection)
@@ -58,13 +56,17 @@ class Drive(private val site: String = "https://drive.google.com", private val r
     // Small files come right away. For a large one Google first answers with a
     // page saying it could not scan it for viruses, whose form leads to the file.
     fun download(id: String, from: Long): Download {
-        val cookies = CookieManager(null, CookiePolicy.ACCEPT_ALL)
         var url = "$site/uc?id=$id"
         repeat(2) {
-            val connection = request(url, cookies, from)
+            val connection = request(url, from)
             try {
                 if (connection.getHeaderField("Content-Disposition") != null) return content(connection, from)
-                if (connection.responseCode >= 500) throw IOException("HTTP ${connection.responseCode}")
+                when (connection.responseCode) {
+                    404 -> throw GameException("Esse jogo não está mais no Google Drive. Toque em Atualizar.")
+                    // A smaller file took its place.
+                    416 -> return download(id, 0).also { connection.disconnect() }
+                    in 500..599 -> throw IOException("HTTP ${connection.responseCode}")
+                }
                 val page = page(connection)
                 val form = page.selectFirst("form#download-form")
                     ?: throw GameException(page.selectFirst(".uc-error-subcaption")?.text() ?: NOT_SHARED)
@@ -96,9 +98,8 @@ class Drive(private val site: String = "https://drive.google.com", private val r
         return stream?.use { Jsoup.parse(it, null, connection.url.toString()) } ?: Document(connection.url.toString())
     }
 
-    // Follows redirects itself to keep the cookies set along the way, which
-    // HttpURLConnection would drop.
-    private fun request(address: String, cookies: CookieManager, from: Long = 0): HttpURLConnection {
+    // Follows redirects itself to stop at Google's sign-in page.
+    private fun request(address: String, from: Long = 0): HttpURLConnection {
         var url = URL(address)
         repeat(MAX_REDIRECTS) {
             val connection = url.openConnection() as HttpURLConnection
@@ -106,14 +107,12 @@ class Drive(private val site: String = "https://drive.google.com", private val r
             connection.connectTimeout = CONNECT_TIMEOUT_MS
             connection.readTimeout = readTimeoutMs
             connection.setRequestProperty("User-Agent", USER_AGENT)
+            // For the notices that go to the phone.
+            connection.setRequestProperty("Accept-Language", "pt-BR")
             // Otherwise Android asks for gzip and hides the size of the file.
             connection.setRequestProperty("Accept-Encoding", "identity")
             if (from > 0) connection.setRequestProperty("Range", "bytes=$from-")
-            for ((name, values) in cookies.get(url.toURI(), emptyMap())) {
-                if (values.isNotEmpty()) connection.setRequestProperty(name, values.joinToString("; "))
-            }
             val next = if (connection.responseCode in 300..399) connection.getHeaderField("Location") else null
-            cookies.put(url.toURI(), connection.headerFields)
             if (next == null) return connection
             connection.disconnect()
             url = URL(url, next)

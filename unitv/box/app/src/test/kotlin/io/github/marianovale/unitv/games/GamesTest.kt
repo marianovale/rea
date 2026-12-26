@@ -79,6 +79,16 @@ class DriveTest {
     fun repeatsWhatGoogleSaysAboutAFile() {
         site.page = "<p class=\"uc-error-caption\">Sorry</p><p class=\"uc-error-subcaption\">Too many users.</p>"
         assertEquals("Too many users.", assertFailsWith<GameException> { drive.download("x", 0) }.message)
+        site.page = null
+        assertTrue("não está mais" in assertFailsWith<GameException> { drive.download("gone", 0) }.message!!)
+    }
+
+    @Test
+    fun startsOverWhenTheFileOnDriveIsNowSmaller() {
+        for (large in listOf(false, true)) {
+            site.file("x", ByteArray(10), large)
+            drive.download("x", 500).use { assertEquals(0L to 10L, it.offset to it.size) }
+        }
     }
 }
 
@@ -295,7 +305,7 @@ class GamesTest {
         games.download(ids["Rayman"])
         finish()
         assertEquals(mapOf("PlayStation 1" to mapOf("Crash" to "box", "Rayman" to "box")), shown())
-        val order = site.requests.filter { "download?" in it }.map { it.substringAfter("id=").substringBefore('&') }
+        val order = site.requests.filter { "download?" in it }.map { it.substringAfter("id=").substringBefore(' ') }
         assertEquals(listOf("bin", "cue", "bin2", "cue2"), order)
 
         File(box, "psx/Crash.bin").delete()
@@ -462,8 +472,8 @@ class FakeDrive : AutoCloseable {
                 send("200 OK", html, body = "<html><body>$links</body></html>".toByteArray())
             }
             file == null -> send("404 Not Found", html)
-            target.startsWith("/uc?") -> send("303 See Other", "Set-Cookie: NID=abc; Path=/", "Location: /download?id=$id&export=download")
-            file.large && ("confirm=t" !in target || headers["cookie"] != "NID=abc") -> send(
+            target.startsWith("/uc?") -> send("303 See Other", "Location: /download?id=$id")
+            file.large && "confirm=t" !in target -> send(
                 "200 OK",
                 html,
                 body = """
@@ -479,6 +489,9 @@ class FakeDrive : AutoCloseable {
 
     private fun sendFile(socket: Socket, bytes: ByteArray, range: String?) {
         val from = range?.removePrefix("bytes=")?.removeSuffix("-")?.toInt()?.takeUnless { ignoresRanges }
+        if (from != null && from >= bytes.size) {
+            return socket.getOutputStream().write("HTTP/1.1 416 x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+        }
         val body = bytes.drop(from ?: 0).toByteArray()
         val head = listOfNotNull(
             if (from == null) "HTTP/1.1 200 OK" else "HTTP/1.1 206 Partial Content",
