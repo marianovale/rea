@@ -10,12 +10,13 @@ class MonkeyChannel private constructor(private val socket: Socket) : KeyLink {
     private val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
     private val writer = socket.getOutputStream().bufferedWriter(Charsets.US_ASCII)
 
-    override fun send(command: String) {
+    override fun send(command: String): String {
         writer.write(command)
         writer.write("\n")
         writer.flush()
         val line = reader.readLine()?.trim() ?: throw IOException("monkey connection closed")
         if (!line.startsWith("OK")) throw IOException("monkey: $line")
+        return line.removePrefix("OK").removePrefix(":")
     }
 
     override fun setReadTimeout(ms: Int) {

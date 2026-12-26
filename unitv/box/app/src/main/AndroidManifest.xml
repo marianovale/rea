@@ -10,6 +10,11 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
+    <!-- Newer Androids hide the other apps unless they are named here. -->
+    <queries>
+        <package android:name="com.swordfish.lemuroid" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:banner="@drawable/banner"

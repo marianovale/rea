@@ -5,6 +5,7 @@ import android.os.Environment
 import android.os.StatFs
 import android.util.Log
 import io.github.marianovale.unitv.games.Drive
+import io.github.marianovale.unitv.games.Emulator
 import io.github.marianovale.unitv.games.GameException
 import io.github.marianovale.unitv.games.Games
 import io.github.marianovale.unitv.remote.Api
@@ -46,6 +47,12 @@ object BoxRemote {
         val games = Games(
             Drive(),
             adb,
+            Emulator(
+                isInstalled = { runCatching { app.packageManager.getPackageInfo(Emulator.PACKAGE, 0) }.isSuccess },
+                install = adb::install,
+                folder = { app.cacheDir },
+                log = ::log,
+            ),
             partsFolder = {
                 app.getExternalFilesDir("downloads")
                     ?: throw GameException("O armazenamento do box ainda não está pronto. Tente de novo em um minuto.")

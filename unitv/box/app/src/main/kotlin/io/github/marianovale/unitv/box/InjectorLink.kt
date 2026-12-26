@@ -3,6 +3,7 @@ package io.github.marianovale.unitv.box
 import dadb.AdbShellPacket
 import dadb.AdbShellStream
 import io.github.marianovale.unitv.remote.KeyLink
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -49,9 +50,9 @@ class InjectorLink(private val stream: AdbShellStream) : KeyLink {
         checkAnswer()
     }
 
-    override fun send(command: String) {
+    override fun send(command: String): String {
         stream.write("$command\n")
-        checkAnswer()
+        return checkAnswer()
     }
 
     override fun setReadTimeout(ms: Int) {
@@ -63,7 +64,7 @@ class InjectorLink(private val stream: AdbShellStream) : KeyLink {
         stream.close()
     }
 
-    private fun checkAnswer() {
+    private fun checkAnswer(): String {
         val line = answers.poll(timeoutMs, TimeUnit.MILLISECONDS)
         if (line == null || line == ENDED) {
             runCatching { close() }
@@ -71,19 +72,22 @@ class InjectorLink(private val stream: AdbShellStream) : KeyLink {
             throw IOException(if (printed.isEmpty()) what else "$what: ${printed.take(200)}")
         }
         if (line.startsWith("ERROR")) throw IOException("injector: ${line.removePrefix("ERROR").trim()}")
+        return line.substringAfter(' ', "")
     }
 
-    // Puts lines back together from packets that may split them anywhere.
+    // Puts lines back together from packets that may split them anywhere, even
+    // in the middle of an accented letter.
     private class Lines(private val onLine: (String) -> Unit) {
-        private val pending = StringBuilder()
+        private val pending = ByteArrayOutputStream()
 
         fun add(bytes: ByteArray) {
-            pending.append(String(bytes))
-            while (true) {
-                val end = pending.indexOf("\n")
-                if (end < 0) return
-                val line = pending.substring(0, end).trim()
-                pending.delete(0, end + 1)
+            for (byte in bytes) {
+                if (byte != '\n'.code.toByte()) {
+                    pending.write(byte.toInt())
+                    continue
+                }
+                val line = pending.toString().trim()
+                pending.reset()
                 if (line.isNotEmpty()) onLine(line)
             }
         }

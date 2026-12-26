@@ -391,6 +391,7 @@
       }
       .item .name small.wrap {
         white-space: normal;
+        overflow-wrap: anywhere;
       }
       .item .name small.bad {
         color: var(--bad);
@@ -405,6 +406,9 @@
       #games .name div {
         white-space: normal;
         overflow-wrap: anywhere;
+      }
+      #emulator {
+        margin-bottom: 14px;
       }
       #games h2 {
         font-size: 14px;
@@ -688,6 +692,7 @@
           então deixe só jogos nela.
         </p>
       </form>
+      <div class="list" id="emulator"></div>
       <input
         id="filter-games"
         placeholder="Filtrar jogos"
@@ -1205,9 +1210,60 @@
         else row.replaceWith(gameRow(game));
       }
 
+      // The app that runs the games on the TV.
+      function renderEmulator(emulator) {
+        const { state, error, done, total } = emulator;
+        const button = (text, action) =>
+          gameButton(text, `${text} Lemuroid`, "get", action);
+        const install = async () => {
+          await api("POST", "/api/games/emulator");
+          await watchDownloads();
+        };
+        const [note, ...rest] = {
+          missing: () => [
+            "emulador que roda os jogos",
+            button("Instalar", install),
+          ],
+          downloading: () => [
+            total
+              ? `${Math.floor((100 * done) / total)}% de ${size(total)}`
+              : "começando…",
+          ],
+          installing: () => ["instalando…"],
+          failed: () => [error, button("Tentar de novo", install)],
+          installed: () => [
+            "instalado",
+            button("Abrir na TV", () =>
+              api("POST", "/api/launch", { package: emulator.package }),
+            ),
+          ],
+        }[state]();
+        const name = el("div", { className: "name" }, [
+          el("div", { textContent: "Lemuroid" }),
+        ]);
+        if (state === "downloading")
+          name.append(el("progress", { max: total || 1, value: done }));
+        name.append(
+          el("small", {
+            className: { failed: "bad wrap", installed: "good" }[state] || "",
+            textContent: note,
+          }),
+        );
+        const row = $("emulator");
+        // As with the games, a button is replaced only when it changes.
+        if (row.dataset.state === state)
+          row.querySelector(".name").replaceWith(name);
+        else
+          row.replaceChildren(
+            el("div", { className: "item" }, [name, ...rest]),
+          );
+        row.dataset.state = state;
+      }
+
       function renderGames() {
         const { folder, error, free, consoles } = library;
         $("games-free").textContent = `Livre no box: ${size(free)}`;
+        renderEmulator(library.emulator);
         $("change-folder").hidden = $("reload-games").hidden = !folder;
         gameRows.clear();
         const count = consoles.reduce((n, c) => n + c.games.length, 0);
@@ -1261,7 +1317,10 @@
         watching = true;
         try {
           while (!document.hidden && !$("tab-games").hidden) {
-            const { games, free } = await api("GET", "/api/games/downloads");
+            const { games, free, emulator } = await api(
+              "GET",
+              "/api/games/downloads",
+            );
             const listed = new Set(games.map((g) => g.id));
             const active = (row) =>
               ["queued", "downloading"].includes(row.dataset.state);
@@ -1273,7 +1332,12 @@
             }
             $("games-free").textContent = `Livre no box: ${size(free)}`;
             games.forEach(updateGame);
-            if (!games.some((g) => g.state !== "failed")) break;
+            renderEmulator(emulator);
+            if (
+              !games.some((g) => g.state !== "failed") &&
+              !["downloading", "installing"].includes(emulator.state)
+            )
+              break;
             await sleep(1000);
           }
         } catch (error) {

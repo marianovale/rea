@@ -24,6 +24,7 @@ import kotlin.concurrent.thread
 class Games(
     private val drive: Drive,
     private val shell: Shell,
+    val emulator: Emulator,
     // Where unfinished downloads are kept, named by their id on Drive.
     private val partsFolder: () -> File,
     private val freeBytes: () -> Long,
@@ -85,6 +86,7 @@ class Games(
                 "folder" to folder?.let(Drive::folderLink),
                 "error" to driveError,
                 "free" to freeBytes(),
+                "emulator" to emulator.describe(),
                 "consoles" to shelf.entries
                     .sortedWith(compareBy({ it.key.isEmpty() }, { consoleTitle(it.key).lowercase() }))
                     .map { (name, games) ->
@@ -94,11 +96,15 @@ class Games(
         }
     }
 
-    // The games being downloaded, waiting or stopped by an error.
+    // The games being downloaded, waiting or stopped by an error, and the emulator.
     @Synchronized
     fun downloads(): Map<String, Any?> {
         val parts = partSizes()
-        return mapOf("free" to freeBytes(), "games" to jobs.values.map { describe(it.game, parts) })
+        return mapOf(
+            "free" to freeBytes(),
+            "emulator" to emulator.describe(),
+            "games" to jobs.values.map { describe(it.game, parts) },
+        )
     }
 
     // Switches to the folder in a link copied from Drive, once it opens.

@@ -4,6 +4,7 @@ import io.github.marianovale.unitv.games.Drive
 import io.github.marianovale.unitv.games.FakeDrive
 import io.github.marianovale.unitv.games.Games
 import io.github.marianovale.unitv.games.LocalShell
+import io.github.marianovale.unitv.games.NO_EMULATOR
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -15,6 +16,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -94,9 +96,10 @@ private class FakeKeyLink(private val failOn: String? = null) : KeyLink {
     val sent = mutableListOf<String>()
     var closed = false
 
-    override fun send(command: String) {
+    override fun send(command: String): String {
         if (failOn != null && command.startsWith(failOn)) throw IOException("monkey: ERROR")
         sent += command
+        return if (command == "gamepads") "045e:0b12 | pronto" else ""
     }
 
     override fun close() {
@@ -195,6 +198,19 @@ class ShellDeviceTest {
         )
         assertTrue(shell.started.isEmpty())
         assertTrue(device.lastKey.endsWith("(injetor)"))
+    }
+
+    @Test
+    fun reportsTheGameControllersTheInjectorReads() {
+        val injected = ShellDevice(FakeShell(), openInjector = { FakeKeyLink() }, connectMonkey = { _, _ -> FakeKeyLink() })
+        assertTrue(injected.ensureFastKeys())
+        assertTrue("Leitura do controle: 045e:0b12 | pronto" in injected.diagnose().lines(), injected.diagnose())
+
+        val monkey = FakeKeyLink()
+        val pressed = ShellDevice(FakeShell(), connectMonkey = { _, _ -> monkey })
+        assertTrue(pressed.ensureFastKeys())
+        assertTrue("Leitura do controle: precisa do injetor" in pressed.diagnose().lines(), pressed.diagnose())
+        assertFalse("gamepads" in monkey.sent)
     }
 
     @Test
@@ -331,7 +347,10 @@ class HttpServerTest {
     private val server = HttpServer(
         Api(
             ShellDevice(shell),
-            Games(Drive(drive.address), LocalShell(), { home }, { 5L }, { gamesFolder }, { gamesFolder = it }, "$home/Jogos"),
+            Games(
+                Drive(drive.address), LocalShell(), NO_EMULATOR, { home }, { 5L }, { gamesFolder }, { gamesFolder = it },
+                "$home/Jogos",
+            ),
             token = { "secret" },
             html = { "<html>remote</html>".toByteArray() },
         ),
@@ -406,6 +425,9 @@ class HttpServerTest {
         assertEquals("crash", job.getJSONObject(0).getString("id"))
         assertEquals("{\"ok\":true}", call("POST", "/api/games/remove", "{\"id\":\"crash\"}").second)
         assertEquals(0, JSONObject(call("GET", "/api/games/downloads").second).getJSONArray("games").length())
+
+        assertEquals("missing", list.getJSONObject("emulator").getString("state"))
+        assertEquals("{\"ok\":true}", call("POST", "/api/games/emulator").second)
 
         gamesFolder = "closed"
         val closed = JSONObject(call("POST", "/api/games/reload").second)

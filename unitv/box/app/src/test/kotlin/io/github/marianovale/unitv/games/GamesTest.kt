@@ -8,6 +8,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 import kotlin.io.path.createTempDirectory
@@ -134,6 +135,70 @@ class GameFilesTest {
     }
 }
 
+val NO_EMULATOR = Emulator(isInstalled = { false }, install = {}, folder = { File("/nowhere") }, url = "http://127.0.0.1:1/")
+
+class EmulatorTest {
+    private val site = FakeDrive()
+    private val folder = createTempDirectory("unitv-emulator").toFile()
+    private val apk = Random.nextBytes(200_000)
+    private val installed = CopyOnWriteArrayList<ByteArray>()
+    private var refusal: String? = null
+
+    private val emulator = emulator(MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it) })
+
+    private fun emulator(sha256: String) = Emulator(
+        isInstalled = { installed.isNotEmpty() },
+        install = {
+            refusal?.let { reason -> throw IOException(reason) }
+            installed += it.readBytes()
+        },
+        folder = { folder },
+        url = "${site.address}/download?id=${site.file("apk", apk).substringAfter("/d/").substringBefore('/')}",
+        sha256 = sha256,
+    )
+
+    @AfterTest
+    fun stop() {
+        site.close()
+        folder.deleteRecursively()
+    }
+
+    private fun Emulator.end(): Map<String, Any?> {
+        start()
+        val deadline = System.nanoTime() + 10_000_000_000
+        while (describe()["state"] in listOf("downloading", "installing")) {
+            assertTrue(System.nanoTime() < deadline, "still ${describe()}")
+            Thread.sleep(5)
+        }
+        assertEquals(emptyList(), folder.list().orEmpty().toList())
+        return describe()
+    }
+
+    @Test
+    fun installsWhatItDownloads() {
+        assertEquals("missing", emulator.describe()["state"])
+        val end = emulator.end()
+        assertEquals(listOf<Any?>("installed", "", 200_000L, 200_000L), listOf("state", "error", "done", "total").map(end::get))
+        assertContentEquals(apk, installed.single())
+    }
+
+    @Test
+    fun saysWhyItDidNotInstallAndTriesAgain() {
+        val other = emulator(sha256 = "00").end()
+        assertEquals("failed", other["state"])
+        assertTrue("não é o esperado" in other["error"].toString())
+
+        site.cutAt(100_000)
+        assertTrue("parou" in emulator.end()["error"].toString())
+        refusal = "INSTALL_FAILED_INSUFFICIENT_STORAGE"
+        assertTrue("INSUFFICIENT_STORAGE" in emulator.end()["error"].toString())
+        assertEquals(0, installed.size)
+
+        refusal = null
+        assertEquals("installed", emulator.end()["state"])
+    }
+}
+
 class GamesTest {
     private val home: File = createTempDirectory("unitv-games").toFile()
     private val parts = File(home, "parts").apply { mkdir() }
@@ -143,7 +208,7 @@ class GamesTest {
     private var saved: String? = "root"
     private var free = 10_000_000_000L
     private val games = Games(
-        Drive(site.address, readTimeoutMs = 500), shell, { parts }, { free }, { saved }, { saved = it }, box.path,
+        Drive(site.address, readTimeoutMs = 500), shell, NO_EMULATOR, { parts }, { free }, { saved }, { saved = it }, box.path,
         retryDelayMs = { 1 },
     )
 
@@ -245,7 +310,7 @@ class GamesTest {
         assertTrue("Continuar" in games.downloads().games().single()["error"] as String)
 
         // The app restarted: the queue is gone but not what was downloaded.
-        val later = Games(Drive(site.address), shell, { parts }, { free }, { saved }, {}, box.path)
+        val later = Games(Drive(site.address), shell, NO_EMULATOR, { parts }, { free }, { saved }, {}, box.path)
         assertEquals("partial", shown(later.list())["Sem console"]!!["x"])
         site.cutAt()
         later.download("x")

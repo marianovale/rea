@@ -84,7 +84,11 @@ class LocalAdbTest {
             out("DY\n")
             while (true) {
                 val line = readLine().also { pressed += it } ?: break
-                out(if ("NOPE" in line) "ERROR SecurityException: not allowed\n" else "OK\n")
+                when {
+                    "NOPE" in line -> out("ERROR SecurityException: not allowed\n")
+                    line == "gamepads" -> "OK sem botões\n".toByteArray().forEach { out(byteArrayOf(it)) }
+                    else -> out("OK\n")
+                }
             }
             exit(0)
         }
@@ -94,11 +98,12 @@ class LocalAdbTest {
         link.send("press KEYCODE_HOME")
         val error = assertFailsWith<IOException> { link.send("press NOPE") }
         assertEquals("injector: SecurityException: not allowed", error.message)
-        link.send("type oi")
+        assertEquals("", link.send("type oi"))
+        assertEquals("sem botões", link.send("gamepads"))
         link.close()
 
-        waitFor { pressed.size == 4 }
-        assertEquals(listOf("press KEYCODE_HOME", "press NOPE", "type oi", null), pressed.toList())
+        waitFor { pressed.size == 5 }
+        assertEquals(listOf("press KEYCODE_HOME", "press NOPE", "type oi", "gamepads", null), pressed.toList())
         assertEquals(
             listOf(
                 "export CLASSPATH='/data/app/unitv-x==/base.apk'; " +
@@ -139,7 +144,9 @@ private class FakeCommand(private val write: (id: Int, data: ByteArray) -> Unit)
     val stdin = LinkedBlockingQueue<String>()
     private val pending = StringBuilder()
 
-    fun out(text: String) = write(1, text.toByteArray())
+    fun out(text: String) = out(text.toByteArray())
+
+    fun out(bytes: ByteArray) = write(1, bytes)
 
     fun err(text: String) = write(2, text.toByteArray())
 

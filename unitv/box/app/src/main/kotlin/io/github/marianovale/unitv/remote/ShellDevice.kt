@@ -46,7 +46,8 @@ interface ShellProcess : AutoCloseable {
 // app's own injector or `monkey --port`. Both take monkey's commands, one line
 // each, and send() throws IOException unless the answer is "OK".
 interface KeyLink : AutoCloseable {
-    fun send(command: String)
+    // Returns what the helper adds to its "OK", usually nothing.
+    fun send(command: String): String
 
     fun setReadTimeout(ms: Int) {}
 }
@@ -195,7 +196,7 @@ class ShellDevice(
             synchronized(inputLock) {
                 fastLink = link
                 monkeyProcess = process
-                helper = if (injector != null) "injetor" else "monkey"
+                helper = if (injector != null) INJECTOR else "monkey"
             }
             fastKeysError = ""
             log("$helper ready in ${clock() - started} ms")
@@ -319,6 +320,7 @@ class ShellDevice(
     fun diagnose(): String = buildString {
         append("Modo rápido: ").append(if (fastKeysReady) "pronto ($helper)" else fastKeysError.ifEmpty { "iniciando" })
         if (fastKeysReady && injectorError.isNotEmpty()) append("\nInjetor: ").append(injectorError)
+        append("\nLeitura do controle: ").append(gamepads())
         for ((label, command) in DIAGNOSTICS) {
             val result = try {
                 shell.run("($command) 2>&1; true").trim().ifEmpty { "(nada)" }
@@ -326,6 +328,16 @@ class ShellDevice(
                 "erro: ${error.message}"
             }
             append("\n$label:").append(if ('\n' in result) "\n" else " ").append(result)
+        }
+    }
+
+    // Only the injector reads the game controllers.
+    private fun gamepads(): String = synchronized(inputLock) {
+        val injector = fastLink?.takeIf { helper == INJECTOR } ?: return "precisa do injetor"
+        try {
+            injector.send("gamepads")
+        } catch (error: IOException) {
+            "erro: ${error.message}"
         }
     }
 
@@ -337,6 +349,7 @@ class ShellDevice(
     }
 
     private companion object {
+        const val INJECTOR = "injetor"
         const val STARTUP_TIMEOUT_MS = 90_000
         const val ANSWER_TIMEOUT_MS = 30_000
         const val KEY_TIMEOUT_MS = 5_000
@@ -347,6 +360,7 @@ class ShellDevice(
         // The brackets keep grep from finding itself.
         val DIAGNOSTICS = listOf(
             "Processos" to "ps -A -o pid,etime,args | grep -E '[m]onkey|[I]njector'",
+            "Kernel" to "uname -r",
             "Memória" to "grep -E '^(Mem(Total|Available)|Swap(Total|Free)):' /proc/meminfo",
         )
 
