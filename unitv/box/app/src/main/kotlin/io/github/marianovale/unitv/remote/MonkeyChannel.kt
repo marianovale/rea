@@ -4,7 +4,8 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 
-// Talks to `monkey --port`, which listens on the box's loopback address.
+// Talks to `monkey --port`, which normally listens on the box's loopback
+// address.
 // Each command is one line and monkey answers each with "OK" or "ERROR".
 class MonkeyChannel private constructor(private val socket: Socket) : MonkeyLink {
     private val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
@@ -32,11 +33,11 @@ class MonkeyChannel private constructor(private val socket: Socket) : MonkeyLink
     }
 
     companion object {
-        fun connect(port: Int, readTimeoutMs: Int): MonkeyLink {
+        fun connect(host: String, port: Int, readTimeoutMs: Int): MonkeyLink {
             val socket = Socket()
             try {
                 socket.tcpNoDelay = true
-                socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                socket.connect(InetSocketAddress(host, port), 2_000)
                 socket.soTimeout = readTimeoutMs
                 return MonkeyChannel(socket)
             } catch (error: IOException) {

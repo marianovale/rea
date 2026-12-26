@@ -4,7 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
-// Starts the remote when the box boots, so it works without opening the app.
+// Starts the remote when the box boots or the app is updated, so it works
+// without opening the app.
 // Android only delivers this after the app has been opened once.
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -16,6 +17,8 @@ class BootReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED,
             // Some boxes send this on a fast boot instead.
             "android.intent.action.QUICKBOOT_POWERON",
+            // An update stops the app; this brings the remote back.
+            Intent.ACTION_MY_PACKAGE_REPLACED,
         )
     }
 }

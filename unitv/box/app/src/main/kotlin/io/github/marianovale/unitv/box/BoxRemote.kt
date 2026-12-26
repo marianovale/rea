@@ -30,7 +30,7 @@ object BoxRemote {
         if (running != null) return
         val app = context.applicationContext
         val adb = LocalAdb(app.filesDir)
-        val device = ShellDevice(adb, log = ::log)
+        val device = ShellDevice(adb, monkeyHosts = { listOf("127.0.0.1") + lanAddresses() }, log = ::log)
         val html = app.assets.open("index.html").use { it.readBytes() }
         val api = Api(device, token = { token(app) }, html = { html })
         val server = HttpServer(api, PORT, log = ::log).start()
@@ -55,6 +55,14 @@ object BoxRemote {
 
     fun reconnect() {
         running?.device?.reconnect()
+    }
+
+    // Runs on a background thread: it calls the box's shell.
+    fun diagnose(): String = running?.device?.diagnose() ?: "O serviço do controle não está rodando."
+
+    fun update(context: Context) {
+        val adb = running?.adb ?: return
+        Updater.start(context) { apk -> adb.install(apk) }
     }
 
     // The token survives restarts so the bookmark on the phone keeps working.

@@ -20,9 +20,18 @@ interface Shell {
     fun run(command: String): String
 
     // Starts a long-running command; closing the handle stops it.
-    fun start(command: String): AutoCloseable
+    fun start(command: String): ShellProcess
 
     fun reconnect(): String
+}
+
+// A long-running command on the box.
+interface ShellProcess : AutoCloseable {
+    // Whether the command has ended.
+    val exited: Boolean
+
+    // The last part of what it printed, for error messages.
+    val output: String
 }
 
 // One line-based command connection to `monkey --port`.
@@ -50,13 +59,16 @@ class ShellDevice(
     private val fastKeys: Boolean = true,
     private val clock: () -> Long = System::currentTimeMillis,
     private val pause: (Long) -> Unit = Thread::sleep,
-    private val connectMonkey: (port: Int, readTimeoutMs: Int) -> MonkeyLink = MonkeyChannel::connect,
+    private val connectMonkey: (host: String, port: Int, readTimeoutMs: Int) -> MonkeyLink = MonkeyChannel::connect,
+    // Where monkey may listen. It binds to whatever the box's own host name
+    // resolves to, which is normally, but not always, the loopback address.
+    private val monkeyHosts: () -> List<String> = { listOf("127.0.0.1") },
     private val log: (String) -> Unit = {},
 ) : Device {
     // Input runs one command at a time so presses reach the box in order.
     private val inputLock = Any()
     @Volatile private var monkey: MonkeyLink? = null
-    private var monkeyProcess: AutoCloseable? = null
+    private var monkeyProcess: ShellProcess? = null
     private var keeper: Thread? = null
 
     // For the status screen: whether the fast path is up, why it is not,
@@ -206,10 +218,12 @@ class ShellDevice(
 
     // Reuses a monkey that is already listening (left from an earlier run);
     // otherwise stops any stray one, which would hold the port, and starts a
-    // new one. Monkey can take many seconds to start on a slow box: it starts
-    // a JVM and, on the first connection, hooks into accessibility.
-    private fun openMonkey(): Pair<MonkeyLink, AutoCloseable?> {
-        probeMonkey(STARTUP_TIMEOUT_MS)?.let { return it to null }
+    // new one. Monkey can take a long time to start on a slow box with little
+    // free memory: it starts a JVM and, on the first connection, hooks into
+    // accessibility. A monkey that is still starting is waited for, and one
+    // that exits is reported with what it printed.
+    private fun openMonkey(): Pair<MonkeyLink, ShellProcess?> {
+        probeMonkey()?.let { return it to null }
         // The brackets keep the pattern from matching this shell's own
         // command line.
         runCatching { shell.run("pkill -f com.android.commands.monke[y]") }
@@ -218,34 +232,58 @@ class ShellDevice(
         var lastError: IOException? = null
         while (clock() < deadline) {
             try {
-                val link = probeMonkey(STARTUP_TIMEOUT_MS, quiet = false)
+                val link = probeMonkey(quiet = false)
                 if (link != null) return link to process
             } catch (error: IOException) {
                 lastError = error
             }
+            if (process.exited) {
+                process.close()
+                throw IOException("monkey exited: ${process.output.lastLine().ifEmpty { "no output" }}")
+            }
             pause(500)
         }
         process.close()
-        throw lastError ?: IOException("monkey did not start")
+        val printed = process.output.lastLine()
+        throw lastError ?: IOException(
+            "monkey did not answer in ${STARTUP_TIMEOUT_MS / 1000} s" + if (printed.isEmpty()) "" else " ($printed)",
+        )
     }
 
     // Connects and checks that monkey answers. Returns null when nothing
     // listens; with quiet = false, an answer that never comes throws.
-    private fun probeMonkey(timeoutMs: Int, quiet: Boolean = true): MonkeyLink? {
-        val link = try {
-            connectMonkey(MONKEY_PORT, timeoutMs)
-        } catch (_: IOException) {
-            return null
+    private fun probeMonkey(quiet: Boolean = true): MonkeyLink? {
+        for (host in monkeyHosts()) {
+            val link = try {
+                connectMonkey(host, MONKEY_PORT, ANSWER_TIMEOUT_MS)
+            } catch (_: IOException) {
+                continue
+            }
+            try {
+                link.send("getvar build.version.release")
+                link.setReadTimeout(KEY_TIMEOUT_MS)
+                return link
+            } catch (error: IOException) {
+                runCatching { link.close() }
+                if (!quiet) throw error
+            }
         }
-        try {
-            link.send("getvar build.version.release")
-            link.setReadTimeout(KEY_TIMEOUT_MS)
-            return link
-        } catch (error: IOException) {
-            runCatching { link.close() }
-            if (quiet) return null
-            throw error
+        return null
+    }
+
+    // What the box says about monkey, for the TV's diagnostics: running
+    // monkeys, who listens on its port, and how much memory is free.
+    fun diagnose(): String = buildString {
+        for ((label, command) in DIAGNOSTICS) {
+            val result = try {
+                shell.run("($command) 2>&1; true").trim().ifEmpty { "(nada)" }
+            } catch (error: IOException) {
+                "erro: ${error.message}"
+            }
+            append("$label:\n$result\n\n")
         }
+        append("Modo rápido: ").append(if (fastKeysReady) "pronto" else fastKeysError.ifEmpty { "iniciando" })
+        monkeyProcess?.output?.trim()?.takeIf { it.isNotEmpty() }?.let { append("\nSaída do monkey: ").append(it.takeLast(300)) }
     }
 
     private fun closeMonkey() {
@@ -256,7 +294,17 @@ class ShellDevice(
     }
 
     private companion object {
-        const val STARTUP_TIMEOUT_MS = 30_000
+        const val STARTUP_TIMEOUT_MS = 90_000
+        const val ANSWER_TIMEOUT_MS = 30_000
         const val KEY_TIMEOUT_MS = 5_000
+
+        val DIAGNOSTICS = listOf(
+            "Processos monkey" to "ps -A -o PID,ETIME,ARGS | grep -i [m]onkey",
+            "Porta 1080 (0438)" to "grep -i ':0438' /proc/net/tcp /proc/net/tcp6",
+            "Nome do box" to "uname -n",
+            "Memória (MB)" to "free -m",
+        )
+
+        fun String.lastLine() = trim().lines().lastOrNull { it.isNotBlank() }?.trim()?.take(200).orEmpty()
     }
 }

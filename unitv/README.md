@@ -130,6 +130,21 @@ Em **Settings → Secrets and variables → Actions** do repositório, crie
   do Mac. Sem isso, os toques do iPhone chegavam em rajadas, mais de 20 s
   depois (versões 1.0 a 1.2).
 
+### Atualizar pela TV
+
+Na tela do app, **Atualizar** baixa a versão mais nova do GitHub e instala por
+cima, sem computador. O workflow `UniTV` publica cada build da `main`
+assinado com a chave do repositório na release `unitv-box-latest`, e o app
+instala pelo próprio ADB. O Android só aceita uma atualização assinada com a
+mesma chave. A primeira versão com esse botão (1.7) ainda precisa ser
+instalada pelo computador.
+
+### Diagnóstico pela TV
+
+**Diagnóstico** mostra na TV os processos do monkey, quem escuta na porta
+1080, o nome do box e a memória livre, além do motivo quando o modo rápido
+não sobe.
+
 ### Se ficar lento
 
 A tela do app na TV mostra se as teclas estão no modo rápido e quanto a
