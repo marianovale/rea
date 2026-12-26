@@ -327,6 +327,7 @@
       }
       .list {
         display: grid;
+        grid-template-columns: minmax(0, 1fr);
         gap: 6px;
       }
       .item {
@@ -362,9 +363,88 @@
       .star.on {
         color: #ffc940;
       }
-      #filter {
+      #filter,
+      #filter-games {
         width: 100%;
         margin-bottom: 10px;
+      }
+
+      .item progress {
+        display: block;
+        width: 100%;
+        height: 4px;
+        margin: 5px 0 3px;
+        appearance: none;
+        border: 0;
+        border-radius: 2px;
+        overflow: hidden;
+        background: var(--surface-2);
+      }
+      .item progress::-webkit-progress-bar {
+        background: var(--surface-2);
+      }
+      .item progress::-webkit-progress-value {
+        background: var(--accent);
+      }
+      .item progress::-moz-progress-bar {
+        background: var(--accent);
+      }
+      .item .name small.wrap {
+        white-space: normal;
+      }
+      .item .name small.bad {
+        color: var(--bad);
+      }
+      .item .name small.good {
+        color: var(--ok);
+      }
+      .item button.get {
+        background: var(--accent);
+        color: var(--accent-text);
+      }
+      #games .name div {
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      #games h2 {
+        font-size: 14px;
+        color: var(--muted);
+        margin: 18px 0 8px;
+      }
+      #games-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 4px 0 10px;
+      }
+      #games-free {
+        flex: 1;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      #games-folder {
+        background: var(--surface);
+        border-radius: var(--radius);
+        padding: 14px;
+        margin-bottom: 14px;
+        font-size: 14px;
+      }
+      #games-folder ol {
+        margin: 0 0 12px;
+        padding-left: 20px;
+        display: grid;
+        gap: 6px;
+      }
+      #games-folder .field {
+        display: flex;
+        gap: 8px;
+      }
+      #games-folder input {
+        background: var(--bg);
+      }
+      #games-folder p {
+        color: var(--muted);
+        margin: 12px 0 0;
       }
 
       #toast {
@@ -417,6 +497,7 @@
     <nav>
       <button class="active" data-tab="remote">Controle</button>
       <button data-tab="apps">Apps</button>
+      <button data-tab="games" id="games-tab" hidden>Jogos</button>
     </nav>
 
     <section id="tab-remote">
@@ -567,6 +648,55 @@
       <div class="list" id="all-apps"></div>
     </section>
 
+    <!-- Only the box app has games: it is what stores them. -->
+    <section id="tab-games" hidden>
+      <div id="games-head">
+        <span id="games-free"></span>
+        <button class="icon-btn" id="change-folder">Pasta</button>
+        <button class="icon-btn" id="reload-games">Atualizar</button>
+      </div>
+      <form id="games-folder" hidden>
+        <ol>
+          <li>
+            No Google Drive, crie uma pasta para os jogos e, dentro dela, uma
+            subpasta por console.
+          </li>
+          <li>
+            Na pasta, toque em ⋯ → <b>Compartilhar</b>, mude o acesso para
+            <b>Qualquer pessoa com o link</b> e copie o link.
+          </li>
+          <li>Cole o link aqui.</li>
+        </ol>
+        <div class="field">
+          <input
+            id="folder-link"
+            type="text"
+            inputmode="url"
+            placeholder="https://drive.google.com/…"
+            aria-label="Link da pasta do Google Drive"
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+          />
+          <button class="primary" type="submit">Usar</button>
+        </div>
+        <p>
+          Nomes das subpastas: <b>snes</b>, <b>nes</b>, <b>md</b> (Mega Drive),
+          <b>gb</b>, <b>gbc</b>, <b>gba</b>, <b>psx</b> (PlayStation 1),
+          <b>n64</b> e <b>fbneo</b> (fliperama). Quem tem o link vê a pasta,
+          então deixe só jogos nela.
+        </p>
+      </form>
+      <input
+        id="filter-games"
+        placeholder="Filtrar jogos"
+        autocomplete="off"
+        hidden
+      />
+      <div id="games"></div>
+    </section>
+
     <div id="toast" role="status" aria-live="polite"></div>
 
     <script>
@@ -674,6 +804,7 @@
           lastStatusError = "";
           // The box app drives the box it runs on, so there is no IP to pick.
           onBox = Boolean(s.onBox);
+          $("games-tab").hidden = !onBox;
           $("toggle-connect").hidden = onBox;
           if (onBox) $("connect").classList.remove("open");
           const name =
@@ -725,7 +856,9 @@
           // which helps tell the two apart.
           const seconds = (performance.now() - started) / 1000;
           if (seconds > 2)
-            toast(`A TV respondeu em ${seconds.toFixed(1).replace(".", ",")} s`);
+            toast(
+              `A TV respondeu em ${seconds.toFixed(1).replace(".", ",")} s`,
+            );
         } catch (error) {
           toast(error.message);
           throw error;
@@ -814,9 +947,10 @@
         tab.addEventListener("click", () => {
           for (const t of document.querySelectorAll("nav button"))
             t.classList.toggle("active", t === tab);
-          $("tab-remote").hidden = tab.dataset.tab !== "remote";
-          $("tab-apps").hidden = tab.dataset.tab !== "apps";
+          for (const name of ["remote", "apps", "games"])
+            $(`tab-${name}`).hidden = tab.dataset.tab !== name;
           if (tab.dataset.tab === "apps" && apps.length === 0) loadApps();
+          if (tab.dataset.tab === "games") loadGames();
         });
       }
 
@@ -949,6 +1083,223 @@
 
       $("filter").addEventListener("input", render);
       $("reload-apps").addEventListener("click", loadApps);
+
+      // Games: a Google Drive folder and what the box has downloaded from it.
+      let library = null;
+      let watching = false;
+      const gameRows = new Map();
+
+      function size(bytes) {
+        const [value, unit] =
+          bytes >= 1e9 ? [bytes / 1e9, "GB"] : [bytes / 1e6, "MB"];
+        const digits = value < 10 ? 1 : 0;
+        return `${value.toFixed(digits).replace(".", ",")} ${unit}`;
+      }
+
+      function gameState(game) {
+        const part =
+          game.files > 1 ? `arquivo ${game.file} de ${game.files} · ` : "";
+        switch (game.state) {
+          case "box":
+            return el("small", {
+              className: "good",
+              textContent: `no box · ${size(game.size)}`,
+            });
+          case "partial":
+            return el("small", {
+              textContent: `incompleto · ${size(game.size)} no box`,
+            });
+          case "queued":
+            return el("small", { textContent: "na fila" });
+          case "failed":
+            return el("small", {
+              className: "bad wrap",
+              textContent: game.error,
+            });
+          case "downloading":
+            return el("small", {
+              textContent: game.total
+                ? `${part}${Math.floor((100 * game.done) / game.total)}% de ${size(game.total)}`
+                : `${part}${game.done ? size(game.done) : "começando…"}`,
+            });
+          default:
+            return el("small", { textContent: "no Drive" });
+        }
+      }
+
+      function gameButton(text, label, className, action) {
+        const button = el("button", {
+          textContent: text,
+          ariaLabel: label,
+          className,
+        });
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          try {
+            await action();
+          } catch (error) {
+            toast(error.message);
+          }
+          button.disabled = false;
+        });
+        return button;
+      }
+
+      function gameName(game) {
+        const name = el("div", { className: "name" }, [
+          el("div", { textContent: game.name }),
+        ]);
+        if (game.state === "downloading")
+          name.append(
+            el("progress", { max: game.total || 1, value: game.done }),
+          );
+        name.append(gameState(game));
+        return name;
+      }
+
+      function gameRow(game) {
+        const get = (text) =>
+          gameButton(text, `${text} ${game.name}`, "get", async () => {
+            await api("POST", "/api/games/download", { id: game.id });
+            updateGame({ ...game, state: "queued" });
+            await watchDownloads();
+          });
+        const remove = (text, question) =>
+          gameButton(text, `${text} ${game.name}`, "", async () => {
+            if (question && !confirm(question)) return;
+            await api("POST", "/api/games/remove", { id: game.id });
+            await loadGames();
+          });
+        const erase = () =>
+          remove(
+            "Apagar",
+            `Apagar ${game.name} do box? ` +
+              (game.onDrive
+                ? "Ele continua no Drive."
+                : "Ele não está na pasta do Drive, então não dá para baixar de novo."),
+          );
+        const buttons = {
+          drive: () => [get("Baixar")],
+          partial: () => [get("Continuar"), erase()],
+          failed: () => [get("Continuar"), erase()],
+          queued: () => [remove("Cancelar")],
+          downloading: () => [remove("Cancelar")],
+          box: () => [erase()],
+        }[game.state]();
+        const row = el("div", { className: "item" }, [
+          gameName(game),
+          ...buttons,
+        ]);
+        row.dataset.state = game.state;
+        gameRows.set(game.id, row);
+        return row;
+      }
+
+      // Redraws only what changed: a button replaced under the finger would
+      // not get the tap.
+      function updateGame(game) {
+        const row = gameRows.get(game.id);
+        if (!row) return;
+        if (row.dataset.state === game.state)
+          row.firstChild.replaceWith(gameName(game));
+        else row.replaceWith(gameRow(game));
+      }
+
+      function renderGames() {
+        const { folder, error, free, consoles } = library;
+        $("games-free").textContent = `Livre no box: ${size(free)}`;
+        $("change-folder").hidden = $("reload-games").hidden = !folder;
+        gameRows.clear();
+        const count = consoles.reduce((n, c) => n + c.games.length, 0);
+        $("filter-games").hidden = count < 12;
+        const query = $("filter-games").value.trim().toLowerCase();
+        const shown = consoles
+          .map(({ title, games }) => ({
+            title,
+            games: games.filter((g) => g.name.toLowerCase().includes(query)),
+          }))
+          .filter(({ games }) => games.length);
+        const message =
+          error ||
+          (count === 0 && folder
+            ? "Não achei jogos nessa pasta do Drive."
+            : "") ||
+          (count > 0 && shown.length === 0 ? "Nenhum jogo encontrado." : "");
+        $("games").replaceChildren(
+          ...(message
+            ? [el("div", { className: "empty", textContent: message })]
+            : []),
+          ...shown.flatMap(({ title, games }) => [
+            el("h2", { textContent: title }),
+            el("div", { className: "list" }, games.map(gameRow)),
+          ]),
+        );
+      }
+
+      // Asks the box for the list and shows it. Returns whether it came.
+      async function loadGames(method = "GET", path = "", body) {
+        if (!library || path) $("games-free").textContent = "Lendo a pasta…";
+        try {
+          library = await api(method, `/api/games${path}`, body);
+        } catch (error) {
+          toast(error.message);
+          if (library) renderGames();
+          else $("games-free").textContent = "Não consegui ler os jogos.";
+          return false;
+        }
+        renderGames();
+        // Left open otherwise: people go to Drive for the link and come back.
+        if (!library.folder) $("games-folder").hidden = false;
+        watchDownloads();
+        return true;
+      }
+
+      // Follows the downloads while the tab is open. A game that leaves the
+      // list of downloads has finished.
+      async function watchDownloads() {
+        if (watching) return;
+        watching = true;
+        try {
+          while (!document.hidden && !$("tab-games").hidden) {
+            const { games, free } = await api("GET", "/api/games/downloads");
+            const listed = new Set(games.map((g) => g.id));
+            const active = (row) =>
+              ["queued", "downloading"].includes(row.dataset.state);
+            if (
+              [...gameRows].some(([id, row]) => active(row) && !listed.has(id))
+            ) {
+              library = await api("GET", "/api/games");
+              renderGames();
+            }
+            $("games-free").textContent = `Livre no box: ${size(free)}`;
+            games.forEach(updateGame);
+            if (!games.some((g) => g.state !== "failed")) break;
+            await sleep(1000);
+          }
+        } catch (error) {
+          toast(error.message);
+        } finally {
+          watching = false;
+        }
+      }
+
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && !$("tab-games").hidden) loadGames();
+      });
+      $("filter-games").addEventListener("input", renderGames);
+      $("change-folder").addEventListener("click", () => {
+        $("games-folder").hidden = !$("games-folder").hidden;
+        $("folder-link").value = library.folder;
+      });
+      $("reload-games").addEventListener("click", () =>
+        loadGames("POST", "/reload"),
+      );
+      $("games-folder").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const link = $("folder-link").value;
+        if (await loadGames("POST", "/folder", { link }))
+          $("games-folder").hidden = true;
+      });
 
       render();
       refreshStatus();

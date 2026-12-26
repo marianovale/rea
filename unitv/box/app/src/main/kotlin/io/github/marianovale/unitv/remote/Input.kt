@@ -56,8 +56,7 @@ private fun toAsciiText(text: String?): String {
 // The command runs in the box's shell, so the text is single-quoted for it.
 // `input text` reads "%s" as a space.
 fun toInputTextCommand(text: String?): String {
-    val quoted = toAsciiText(text).replace(" ", "%s").replace("'", "'\\''")
-    return "input text '$quoted'"
+    return "input text " + toAsciiText(text).replace(" ", "%s").shellQuoted()
 }
 
 // Monkey's `type` takes one space-free word per command and its parser

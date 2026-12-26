@@ -67,6 +67,7 @@ kotlin {
 dependencies {
     implementation("dev.mobile:dadb:2.0.0")
     implementation("com.google.zxing:core:3.5.3")
+    implementation("org.jsoup:jsoup:1.24.1")
 
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit")
     // Android's org.json is a stub in local unit tests.
