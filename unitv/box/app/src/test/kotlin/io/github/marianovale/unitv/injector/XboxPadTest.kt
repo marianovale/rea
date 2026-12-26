@@ -114,13 +114,13 @@ class VirtualPadTest {
         val device = File.createTempFile("uhid", null)
         try {
             VirtualPad(device).use { it.send(bytes("01 02 03")) }
-            val events = ByteBuffer.wrap(device.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+            val written = device.readBytes()
+            val events = ByteBuffer.wrap(written).order(ByteOrder.LITTLE_ENDIAN)
             assertEquals(11, events.getInt(0))
-            assertEquals("Microsoft X-Box 360 pad", String(device.readBytes(), 4, 128).trimEnd('\u0000'))
+            assertEquals("Microsoft X-Box 360 pad", String(written, 4, 128).trimEnd('\u0000'))
             val size = events.getShort(260).toInt()
             assertEquals(listOf(0x045e, 0x028e), listOf(events.getInt(264), events.getInt(268)))
-            val input = ByteArray(events.limit() - 280 - size).also { events.position(280 + size).get(it) }
-            assertContentEquals(bytes("0c 00 00 00 03 00 01 02 03"), input)
+            assertContentEquals(bytes("0c 00 00 00 03 00 01 02 03"), written.copyOfRange(280 + size, written.size))
         } finally {
             device.delete()
         }
