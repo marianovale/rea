@@ -114,7 +114,8 @@ Em **Settings → Secrets and variables → Actions** do repositório, crie
 
 - A primeira conexão gera um par de chaves do app (é ele que aparece no aviso
   "Permitir depuração?"). A chave fica nos dados do app.
-- As teclas vão pelo `monkey --port 1080`, como no servidor do Mac. Enquanto
+- As teclas vão pelo `monkey --port 1080`, como no servidor do Mac. Se o
+  monkey não conseguir abrir essa porta, o app tenta 21080 e 31080. Enquanto
   ele roda, qualquer app do box consegue mandar teclas por essa porta local;
   é o mesmo que já acontecia com o servidor no Mac.
 - O serviço fica em primeiro plano (com uma notificação), para o Android não
@@ -150,8 +151,9 @@ do conversor ou da caixa, não do box.
 
 ### Diagnóstico pela TV
 
-**Diagnóstico** mostra na TV os processos do monkey, quem escuta na porta
-1080, o nome do box e a memória livre, além do motivo quando o modo rápido
+**Diagnóstico** mostra na TV os processos do monkey, quem escuta nas portas
+dele, se o box resolve `localhost`, o arquivo `hosts`, um teste de abrir a
+porta 1080 e a memória livre, além do motivo quando o modo rápido
 não sobe.
 
 ### Se ficar lento

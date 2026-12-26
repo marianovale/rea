@@ -46,7 +46,9 @@ private val LAUNCHER_CATEGORIES = listOf(
     "android.intent.category.LAUNCHER",
 )
 
-const val MONKEY_PORT = 1080
+// Ports to run monkey on, in order. On the UniTV V10 monkey has failed to
+// bind 1080 with nothing else on it, so others are tried before giving up.
+val MONKEY_PORTS = listOf(1080, 21080, 31080)
 
 // Drives the box through a shell. Keys go through `monkey --port`, the input
 // injector that ships with Android: it stays running, so a press costs one
@@ -217,29 +219,45 @@ class ShellDevice(
     }
 
     // Reuses a monkey that is already listening (left from an earlier run);
-    // otherwise stops any stray one, which would hold the port, and starts a
+    // otherwise stops any stray one, which would hold a port, and starts a
     // new one. Monkey can take a long time to start on a slow box with little
     // free memory: it starts a JVM and, on the first connection, hooks into
-    // accessibility. A monkey that is still starting is waited for, and one
-    // that exits is reported with what it printed.
+    // accessibility. A monkey that is still starting is waited for, one that
+    // exits is reported with what it printed, and one that cannot bind its
+    // port is tried on the next.
     private fun openMonkey(): Pair<MonkeyLink, ShellProcess?> {
-        probeMonkey()?.let { return it to null }
+        for (port in MONKEY_PORTS) probeMonkey(port)?.let { return it to null }
         // The brackets keep the pattern from matching this shell's own
         // command line.
         runCatching { shell.run("pkill -f com.android.commands.monke[y]") }
-        val process = shell.start("monkey --port $MONKEY_PORT")
+        var bindError = ""
+        for (port in MONKEY_PORTS) {
+            try {
+                return startMonkey(port)
+            } catch (error: PortUnavailable) {
+                bindError = error.message.orEmpty()
+                log("monkey could not use port $port: $bindError")
+            }
+        }
+        throw IOException("monkey could not open ports ${MONKEY_PORTS.joinToString()}: $bindError")
+    }
+
+    private fun startMonkey(port: Int): Pair<MonkeyLink, ShellProcess> {
+        val process = shell.start("monkey --port $port")
         val deadline = clock() + STARTUP_TIMEOUT_MS
         var lastError: IOException? = null
         while (clock() < deadline) {
             try {
-                val link = probeMonkey(quiet = false)
+                val link = probeMonkey(port, quiet = false)
                 if (link != null) return link to process
             } catch (error: IOException) {
                 lastError = error
             }
             if (process.exited) {
                 process.close()
-                throw IOException("monkey exited: ${process.output.lastLine().ifEmpty { "no output" }}")
+                val printed = process.output.lastLine().ifEmpty { "no output" }
+                if (printed.contains("binding", ignoreCase = true)) throw PortUnavailable(printed)
+                throw IOException("monkey exited: $printed")
             }
             pause(500)
         }
@@ -250,12 +268,14 @@ class ShellDevice(
         )
     }
 
+    private class PortUnavailable(message: String) : IOException(message)
+
     // Connects and checks that monkey answers. Returns null when nothing
     // listens; with quiet = false, an answer that never comes throws.
-    private fun probeMonkey(quiet: Boolean = true): MonkeyLink? {
+    private fun probeMonkey(port: Int, quiet: Boolean = true): MonkeyLink? {
         for (host in monkeyHosts()) {
             val link = try {
-                connectMonkey(host, MONKEY_PORT, ANSWER_TIMEOUT_MS)
+                connectMonkey(host, port, ANSWER_TIMEOUT_MS)
             } catch (_: IOException) {
                 continue
             }
@@ -272,7 +292,7 @@ class ShellDevice(
     }
 
     // What the box says about monkey, for the TV's diagnostics: running
-    // monkeys, who listens on its port, and how much memory is free.
+    // monkeys, who listens on its ports, name resolution and free memory.
     fun diagnose(): String = buildString {
         for ((label, command) in DIAGNOSTICS) {
             val result = try {
@@ -298,10 +318,16 @@ class ShellDevice(
         const val ANSWER_TIMEOUT_MS = 30_000
         const val KEY_TIMEOUT_MS = 5_000
 
+        // Monkey binds to whatever "localhost" resolves to, so the checks
+        // cover the name, the hosts file and a plain bind of the first port.
         val DIAGNOSTICS = listOf(
-            "Processos monkey" to "ps -A -o PID,ETIME,ARGS | grep -i [m]onkey",
-            "Porta 1080 (0438)" to "grep -i ':0438' /proc/net/tcp /proc/net/tcp6",
+            "Processos monkey" to "ps -A -o pid,etime,args | grep -i [m]onkey",
+            "Portas 1080/21080/31080 em uso" to "grep -iE ':(0438|5258|7968) ' /proc/net/tcp /proc/net/tcp6",
             "Nome do box" to "uname -n",
+            "localhost" to "ping -c 1 -W 1 localhost | head -2",
+            "Arquivo hosts" to "cat /system/etc/hosts",
+            "Teste de abrir a porta 1080" to
+                "toybox nc -l -s 127.0.0.1 -p 1080 & p=\$!; sleep 1; if kill \$p 2>/dev/null; then echo 'abriu normalmente'; fi",
             "Memória (MB)" to "free -m",
         )
 
