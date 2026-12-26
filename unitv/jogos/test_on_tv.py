@@ -54,14 +54,15 @@ class Pad:
         self.process.stdin.write(json.dumps({"id": 1, **event}).encode() + b"\n")
         self.process.stdin.flush()
 
-    def report(self, buttons: int):
-        # Buttons, D-pad at rest, two sticks and two triggers.
-        self.send(command="report", report=list(struct.pack("<HB4h2h", buttons, 8, 0, 0, 0, 0, 0, 0)))
-        time.sleep(1)
+    def report(self, buttons: int, dpad: int = 8):
+        # Buttons, D-pad (clockwise from up, 8 at rest), two sticks and two triggers.
+        self.send(command="report", report=list(struct.pack("<HB4h2h", buttons, dpad, 0, 0, 0, 0, 0, 0)))
 
-    def press(self, button: int):
-        self.report(button)
+    def press(self, button: int = NO_BUTTON, dpad: int = 8):
+        self.report(button, dpad)
+        time.sleep(0.1)  # Held for longer, it opens a menu.
         self.report(self.NO_BUTTON)
+        time.sleep(1)
 
 
 def texts() -> list[str]:
@@ -104,8 +105,31 @@ def brightness() -> int:
     """That of the middle of the screen, from 0 to 255."""
     data = adb("exec-out", "screencap", binary=True)
     width, height = struct.unpack_from("<2I", data)
-    middle = len(data) - width * height * 4 + (height // 2 * width + width // 2) * 4
-    return sum(data[middle : middle + 3]) // 3
+    pixels = len(data) - width * height * 4
+    square = [
+        pixels + (y * width + x) * 4
+        for y in range(height // 2 - 10, height // 2 + 10)
+        for x in range(width // 2 - 10, width // 2 + 10)
+    ]
+    # The screen of a Game Boy is green.
+    return max(sum(data[pixel + color] for pixel in square) // len(square) for color in range(3))
+
+
+def on_screen() -> str:
+    """The app and the item that would get a button."""
+    return adb("shell", "dumpsys activity activities | grep mResumedActivity; dumpsys window | grep -E 'mCurrentFocus|mInTouchMode'; true")
+
+
+def press_until(pad: Pad, times: int, seconds: int, seen):
+    """Presses A until it has an effect."""
+    for _ in range(times):
+        pad.press(pad.A)
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if seen():
+                return
+            time.sleep(1)
+        print("pressed A:", on_screen(), flush=True)
 
 
 def wait_for_screen(shade: str, seconds: int):
@@ -156,18 +180,17 @@ def test(apk: str):
     put(f"{GAMES}/gb/Teste.gb", game_boy_game())
     adb("shell", f"am start -n {HOME}")
     pad = Pad()
-    print(adb("shell", "dumpsys input | grep -E '^ +[0-9]+: |Classes: |ControllerNumber'"))
+    print(adb("shell", "dumpsys input | sed -n '/^Event Hub/,/^Input Reader/p' | grep -E '^    [0-9]+: |ControllerNumber'"))
 
     # Nobody chose a folder or asked for a scan.
     wait_for_text("Game Boy")
-    pad.press(pad.A)
-    wait_for_text("Teste")
+    # Android gives nothing the focus on a touch screen, which the emulator has,
+    # until a direction is pressed.
+    pad.press(dpad=6)
+    press_until(pad, 3, 10, lambda: "Teste" in texts())
+    wait_for_text("Teste", 1)
     # The core is downloaded after the scan, and games wait for it.
-    for _ in range(10):
-        pad.press(pad.A)
-        if "TVGameActivity" in adb("shell", "dumpsys activity activities | grep mResumedActivity"):
-            break
-        time.sleep(10)
+    press_until(pad, 10, 10, lambda: "TVGameActivity" in on_screen())
     wait_for_screen("light", 60)
     pad.report(pad.A)
     wait_for_screen("dark", 10)
@@ -193,8 +216,7 @@ if __name__ == "__main__":
         test(sys.argv[1])
     except BaseException:
         screenshot("failure")
-        print("on the screen:", texts())
-        print(adb("shell", "dumpsys activity activities | grep -E 'mResumedActivity|mFocusedApp'"))
-        print(adb("logcat", "-d", "-t", "400", "AndroidRuntime:E", "DEBUG:F", "ActivityManager:W", "libretrodroid:V", "*:E"))
+        print("on the screen:", texts(), on_screen())
+        print(adb("logcat", "-d", "-t", "200", "AndroidRuntime:E", "DEBUG:F", "libretrodroid:V", "Finsky:S", "*:E"))
         raise
     print("OK")

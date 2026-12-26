@@ -69,6 +69,7 @@ jobs:
           api-level: 29
           target: android-tv
           arch: x86
+          profile: tv_1080p
           script: python3 -u unitv/jogos/test_on_tv.py unitv-jogos.apk screenshots
       - uses: actions/upload-artifact@v4
         if: always()
