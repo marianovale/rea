@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Turns an Android TV off and on, and checks that the app comes back by itself.
+"""Turns an Android off and on, and checks that the app comes back by itself.
 
-Usage: test_start_on_tv.py APK
+Usage: test_start.py APK
 
-Needs an Android TV emulator that allows `adb root`. Turning a receiver of the
+Needs an emulator that allows `adb root`, which the Android TV ones do not. Turning a receiver of the
 app off stands for a box whose firmware keeps those broadcasts from apps.
 """
 
@@ -46,9 +46,8 @@ def wait_for(what: str, seconds: int, seen) -> str:
 
 
 def as_root():
-    adb("root")
-    time.sleep(2)
-    adb("wait-for-device")
+    print(" ", adb("root").strip(), flush=True)
+    wait_for("^0$", 30, lambda: adb("shell", "id -u").strip())
 
 
 def turn_off_and_on(without: list[str]):

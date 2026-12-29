@@ -329,11 +329,11 @@ contas pessoais nele.
 ```bash
 node --test "unitv/**/*.test.mjs"
 (cd unitv/box && gradle testReleaseUnitTest)   # precisa do Android SDK
-python3 unitv/box/test_start_on_tv.py APK      # precisa de um emulador de Android TV
+python3 unitv/box/test_start.py APK            # precisa de um emulador de Android
 ```
 
 Os dois primeiros usam um `adb` falso, então não precisam do aparelho. O
-terceiro desliga e liga uma TV virtual e confere se o app volta sozinho. O
+terceiro desliga e liga um Android virtual e confere se o app volta sozinho. O
 workflow `UniTV` do GitHub Actions roda os três e gera o APK.
 
 ## Próximos passos
