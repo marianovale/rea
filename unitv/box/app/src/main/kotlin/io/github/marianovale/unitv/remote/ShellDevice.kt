@@ -360,6 +360,9 @@ class ShellDevice(
         // The brackets keep grep from finding itself.
         val DIAGNOSTICS = listOf(
             "Processos" to "ps -A -o pid,etime,args | grep -E '[m]onkey|[I]njector'",
+            // How firmware for Allwinner chips keeps apps from starting by themselves.
+            "Bloqueio de apps pelo box" to
+                "getprop | grep -iE '[a]wbms|low_ram'; dumpsys background | grep -iE 'version|enable|skip|white|unitv' | cut -c1-160 | head -n 8",
             "Kernel" to "uname -r",
             "Memória" to "grep -E '^(Mem(Total|Available)|Swap(Total|Free)):' /proc/meminfo",
         )

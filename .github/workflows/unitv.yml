@@ -105,3 +105,26 @@ jobs:
           gh release create unitv-box-latest "$RUNNER_TEMP/unitv-box.apk" "$RUNNER_TEMP/version.json" \
             --target "$GITHUB_SHA" --title "UniTV box app $version" --latest=false \
             --notes "Latest UniTV box app, installed by its Atualizar button. Built from $GITHUB_SHA."
+
+  start:
+    name: Turn Android 10 off and on
+    needs: box
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: unitv-box-apk
+          path: apk
+      - name: Let the emulator use the processor's virtualization
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # The Android version of the UniTV V10. Not the TV image, which has no root.
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 29
+          target: default
+          arch: x86
+          script: python3 -u unitv/box/test_start.py apk/*.apk

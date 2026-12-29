@@ -23,7 +23,7 @@ object BoxRemote {
     const val PORT = 8787
 
     private var running: Running? = null
-    private val audio = AudioKeeper()
+    private val audio = AudioKeeper(::log)
 
     private class Running(val adb: LocalAdb, val device: ShellDevice, val server: HttpServer)
 
@@ -70,7 +70,7 @@ object BoxRemote {
         adb.connect()
         device.startFastKeys()
         running = Running(adb, device, server)
-        if (keepAudio(app)) startAudio()
+        if (keepAudio(app)) audio.start()
     }
 
     @Synchronized
@@ -99,19 +99,15 @@ object BoxRemote {
     @Synchronized
     fun setKeepAudio(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("keep_audio", on).apply()
-        if (on && running != null) startAudio() else audio.stop()
+        if (on && running != null) audio.start() else audio.stop()
     }
 
-    private fun startAudio() {
-        try {
-            audio.start()
-        } catch (error: Exception) {
-            log("audio keep-alive failed: ${error.message}")
-        }
-    }
+    // How the service started and whether the optical sound is on.
+    fun describe(): String = "Início: ${RemoteService.started}\nÁudio óptico: ${audio.status}"
 
     // Runs on a background thread: it calls the box's shell.
     fun diagnose(context: Context): String = listOf(
+        describe(),
         GamepadReport.describe(context),
         running?.device?.diagnose() ?: "O serviço do controle não está rodando.",
     ).joinToString("\n")
@@ -151,4 +147,13 @@ object BoxRemote {
             .filterIsInstance<Inet4Address>()
             .map { it.hostAddress.orEmpty() }
             .filter { it.isNotEmpty() }
+}
+
+fun duration(milliseconds: Long): String {
+    val seconds = milliseconds / 1000
+    return when {
+        seconds < 120 -> "$seconds s"
+        seconds < 2 * 3600 -> "${seconds / 60} min"
+        else -> "${seconds / 3600} h"
+    }
 }

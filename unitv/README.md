@@ -131,6 +131,11 @@ Em **Settings → Secrets and variables → Actions** do repositório, crie
   apagada. Sem isso, o box some da rede ao dormir e nada pela rede consegue
   acordá-lo. Se o box estiver no Wi-Fi em vez do cabo, o serviço também evita o
   modo de economia de energia do Wi-Fi.
+- O serviço inicia sozinho quando o box liga. Alguns sistemas para chips
+  Allwinner, a marca do chip do V10, descartam o aviso de "box ligou" para os
+  apps instalados. Por isso o app também inicia quando o armazenamento fica
+  pronto, quando o relógio é acertado e numa verificação de 15 em 15 minutos.
+  O **Diagnóstico** mostra o que iniciou o serviço.
 - As teclas `sleep` e `wakeup` apagam e acendem a tela sem alternar, para
   comandos de voz. O repouso do botão de energia do controle do V10 desliga a
   rede, então só o infravermelho acorda o box depois dele.
@@ -210,7 +215,8 @@ instalada pelo computador.
 **Áudio óptico: sempre ativo** (o padrão) mantém a saída óptica ligada com um
 sinal inaudível. Sem isso, o Android desliga a saída alguns segundos depois de
 o som parar, e um conversor óptico → RCA perde o sinal e dá um pulso quando o
-som volta. Toque no botão para voltar ao modo normal. Com um conversor
+som volta. O app confere o sinal a cada 5 segundos e o refaz se ele parar, por
+exemplo depois do repouso. Toque no botão para voltar ao modo normal. Com um conversor
 estéreo, deixe a saída digital do box em PCM. O chiado com o box desligado vem
 do conversor ou da caixa, não do box.
 
@@ -218,6 +224,13 @@ do conversor ou da caixa, não do box.
 
 **Diagnóstico** mostra na TV:
 
+- **Início**: o que iniciou o serviço e quanto tempo depois de o box ligar.
+  "Quando você abriu o app" quer dizer que ele não iniciou sozinho.
+- **Áudio óptico**: se o sinal está tocando, desde quando e quantas vezes foi
+  refeito.
+- **Bloqueio de apps pelo box**: o que o sistema diz do serviço da Allwinner
+  que impede apps de iniciar sozinhos. "Can't find service" quer dizer que o box
+  não tem esse serviço.
 - **Controle de jogo**, **USB** e **Bluetooth**: se o Android reconhece um
   controle, o que está ligado nas portas USB e se o box tem Bluetooth. Um
   controle que aparece em USB mas não em "Controle de jogo" tem cabo bom e falta
@@ -315,11 +328,13 @@ contas pessoais nele.
 
 ```bash
 node --test "unitv/**/*.test.mjs"
-cd unitv/box && gradle testReleaseUnitTest   # precisa do Android SDK
+(cd unitv/box && gradle testReleaseUnitTest)   # precisa do Android SDK
+python3 unitv/box/test_start.py APK            # precisa de um emulador de Android
 ```
 
-Os testes usam um `adb` falso, então não precisam do aparelho. O workflow
-`UniTV` do GitHub Actions roda os dois e gera o APK.
+Os dois primeiros usam um `adb` falso, então não precisam do aparelho. O
+terceiro desliga e liga um Android virtual e confere se o app volta sozinho. O
+workflow `UniTV` do GitHub Actions roda os três e gera o APK.
 
 ## Próximos passos
 

@@ -69,7 +69,7 @@ class MainActivity : Activity() {
             BoxRemote.update(this)
             render()
         }
-        RemoteService.start(this)
+        RemoteService.start(this, "quando você abriu o app")
     }
 
     override fun onResume() {
