@@ -10,7 +10,11 @@ import android.content.Intent
 import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Log
 import io.github.marianovale.unitv.R
+import java.io.FileDescriptor
+import java.io.PrintWriter
 
 // Keeps the remote running while the box is on. A foreground service is
 // what stops Android from killing it to free memory on a 1 GB box.
@@ -56,6 +60,7 @@ class RemoteService : Service() {
                 setReferenceCounted(false)
                 acquire()
             }
+        KeepRunningJob.schedule(this)
         try {
             BoxRemote.start(this)
         } catch (error: Exception) {
@@ -65,7 +70,19 @@ class RemoteService : Service() {
         }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (started.isEmpty()) {
+            // Android starts it again without an intent after closing it.
+            val by = intent?.getStringExtra(STARTED_BY) ?: "o Android reabriu o serviço"
+            started = "$by, ${duration(SystemClock.elapsedRealtime())} depois de o box ligar"
+        }
+        return START_STICKY
+    }
+
+    // `adb shell dumpsys activity service io.github.marianovale.unitv` shows this.
+    override fun dump(descriptor: FileDescriptor, writer: PrintWriter, args: Array<String>?) {
+        writer.println(BoxRemote.describe())
+    }
 
     override fun onDestroy() {
         wifiLock?.release()
@@ -73,6 +90,7 @@ class RemoteService : Service() {
         wakeLock?.release()
         wakeLock = null
         BoxRemote.stop()
+        started = ""
         super.onDestroy()
     }
 
@@ -81,13 +99,27 @@ class RemoteService : Service() {
     companion object {
         private const val CHANNEL = "remote"
         private const val NOTIFICATION_ID = 1
+        private const val STARTED_BY = "started_by"
 
         @Volatile var lastError = ""
             private set
 
-        fun start(context: Context) {
+        // What started the service, and how long after the box was turned on.
+        @Volatile var started = ""
+            private set
+
+        fun start(context: Context, by: String) {
             lastError = ""
-            context.startForegroundService(Intent(context, RemoteService::class.java))
+            context.startForegroundService(Intent(context, RemoteService::class.java).putExtra(STARTED_BY, by))
+        }
+
+        fun startInBackground(context: Context, by: String) {
+            try {
+                start(context, by)
+            } catch (error: IllegalStateException) {
+                // Newer Androids only allow it at some moments.
+                Log.w("UnitvRemote", "could not start in the background: ${error.message}")
+            }
         }
     }
 }
