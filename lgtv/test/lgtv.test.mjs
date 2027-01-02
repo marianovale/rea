@@ -76,9 +76,9 @@ test('the ipk has the webOS layout for the app, its root service and packageinfo
 
     const service = `./usr/palm/services/${serviceId}/`;
     assert.ok(serviceId.startsWith(appId + '.'));
-    assert.ok(data.has(service + 'service.js'));
-    assert.ok(data.has(service + 'update.js'));
-    assert.ok(data.has(service + 'certs.pem'));
+    for (const file of ['service.js', 'server.js', 'update.js', 'net.js', 'album.js', 'weather.js', 'certs.pem']) {
+      assert.ok(data.has(service + file), file);
+    }
     // The updater installs the boot script from the package.
     assert.deepEqual(data.get(service + 'autostart.sh'), readFileSync(new URL('../tv/autostart.sh', import.meta.url)));
     assert.equal(JSON.parse(data.get(service + 'services.json')).services[0].name, serviceId);
