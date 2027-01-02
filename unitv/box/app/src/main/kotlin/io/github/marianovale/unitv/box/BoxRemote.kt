@@ -5,6 +5,8 @@ import android.os.Environment
 import android.os.PowerManager
 import android.os.StatFs
 import android.util.Log
+import io.github.marianovale.unitv.checkup.Checkup
+import io.github.marianovale.unitv.checkup.Space
 import io.github.marianovale.unitv.games.Drive
 import io.github.marianovale.unitv.games.Emulator
 import io.github.marianovale.unitv.games.GameException
@@ -66,7 +68,14 @@ object BoxRemote {
             saveFolder = { prefs(app).edit().putString("games_folder", it).apply() },
             log = ::log,
         )
-        val api = Api(device, games, token = { token(app) }, html = { html })
+        val checkup = Checkup(
+            adb,
+            apps = { installedApps(app) },
+            space = { StatFs(Environment.getDataDirectory().path).let { Space(it.totalBytes, it.availableBytes) } },
+            sha1 = ::sha1,
+            version = app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty(),
+        )
+        val api = Api(device, games, checkup, token = { token(app) }, html = { html })
         val server = HttpServer(api, PORT, log = ::log).start()
         adb.connect()
         device.startFastKeys()
