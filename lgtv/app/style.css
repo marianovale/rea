@@ -216,6 +216,15 @@ body.wallpaper #hero { display: none; }
 
 /* Icon on the left, markers (picture now, favorite) on the right. */
 .card-top { display: flex; justify-content: space-between; align-items: flex-start; }
+/* A label with a short second line (the Atualizar tile). */
+.card .sub {
+  margin-top: 3px;
+  font-size: 14px;
+  opacity: 0.65;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .marks { display: flex; align-items: center; }
 /* Input with a picture right now (color from the theme). */
 .marks .live { width: 10px; height: 10px; border-radius: 50%; margin-left: 10px; }

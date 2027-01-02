@@ -30,7 +30,8 @@
     wallpaper: {},       // themeId -> chosen background file, or 'none'
     last: null,          // id of the app opened last
     focusKey: null,      // data-key of the focused element
-    trackOffset: 0
+    trackOffset: 0,
+    update: null         // the TV server's update status (service/update.js)
   };
 
   // ---- Storage ------------------------------------------------------------
@@ -340,6 +341,66 @@
     return tile;
   }
 
+  // The Atualizar tile at the end of the Temas tab: updates Minha TV from
+  // GitHub through the TV's server (service/update.js), as the phone page
+  // does. Its second line is the update's state in a few words.
+  var UPDATE_BUSY = { checking: true, downloading: true, installing: true, restarting: true };
+
+  function updateLine(u) {
+    if (!u) return 'Versão nova do GitHub';
+    var latest = u.latest || '';
+    switch (u.state) {
+      case 'checking': return 'Procurando…';
+      case 'downloading': return 'Baixando ' + latest + '…';
+      case 'installing': return 'Instalando ' + latest + '…';
+      case 'restarting': return 'Reiniciando…';
+      case 'current': return 'Já é a mais nova (' + u.installed + ')';
+      case 'updated': return 'Atualizada: ' + u.installed;
+      case 'failed': return 'Não deu certo';
+      default: return u.installed ? 'Versão ' + u.installed : 'Versão nova do GitHub';
+    }
+  }
+
+  function updateTile() {
+    var tile = el('div', 'tile focusable');
+    tile.setAttribute('data-key', 'update:run');
+    var card = el('div', 'card');
+    var top = el('div', 'card-top');
+    var glyph = el('div', 'glyph');
+    glyph.innerHTML = Tiles.svg('download'); // static markup from tiles.js
+    top.appendChild(glyph);
+    card.appendChild(top);
+    var text = el('div', 'card-text');
+    text.appendChild(el('div', 'label', 'Atualizar'));
+    text.appendChild(el('div', 'sub', updateLine(state.update)));
+    card.appendChild(text);
+    tile.appendChild(card);
+    return tile;
+  }
+
+  function startUpdate() {
+    if (state.update && UPDATE_BUSY[state.update.state]) {
+      toast(state.update.message || 'A atualização já está em andamento');
+      return;
+    }
+    http('POST', '/api/update', null, function (err, res) {
+      if (err) { toast(res && res.error ? res.error : 'Não consegui começar a atualização (' + err + ')'); return; }
+      onUpdate(res);
+    });
+  }
+
+  // Each step, from the POST's answer or the event stream. The tile changes
+  // in place (no re-render, so the row keeps its scroll); each new step is
+  // also told in a toast, a failure for longer.
+  function onUpdate(u) {
+    if (!u || !u.state) return;
+    var before = state.update;
+    state.update = u;
+    var sub = document.querySelector('[data-key="update:run"] .sub');
+    if (sub) sub.textContent = updateLine(u);
+    if (before && before.state !== u.state && u.message) toast(u.message, u.state === 'failed' ? 9000 : 4000);
+  }
+
   function renderRow() {
     var track = document.getElementById('track');
     var message = document.getElementById('row-message');
@@ -350,6 +411,7 @@
     if (state.tab === 'temas') {
       var themes = Themes.list();
       for (var t = 0; t < themes.length; t++) track.appendChild(themeTile(themes[t]));
+      if (sync.base) track.appendChild(updateTile());
       setHint(phoneHint('OK aplica o tema'));
     } else if (state.tab === 'wallpaper') {
       var theme = state.theme;
@@ -529,6 +591,8 @@
       useTheme(key.slice(6), true);
     } else if (key.indexOf('wall:') === 0) {
       chooseWallpaper(key.slice(5));
+    } else if (key === 'update:run') {
+      startUpdate();
     }
   }
 
@@ -552,12 +616,12 @@
   // ---- Messages -----------------------------------------------------------
 
   var toastTimer = null;
-  function toast(text) {
+  function toast(text, ms) {
     var node = document.getElementById('toast');
     node.textContent = text;
     node.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { node.hidden = true; }, 2200);
+    toastTimer = setTimeout(function () { node.hidden = true; }, ms || 2200);
   }
 
   // ---- Settings shared with the phone --------------------------------------
@@ -679,6 +743,9 @@
     });
     source.addEventListener('settings', function (e) {
       try { applyRemote(JSON.parse(e.data)); } catch (err) { /* ignore a bad frame */ }
+    });
+    source.addEventListener('update', function (e) {
+      try { onUpdate(JSON.parse(e.data)); } catch (err) { /* ignore a bad frame */ }
     });
   }
 

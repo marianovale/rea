@@ -151,18 +151,25 @@ impede outra pessoa na rede de mexer na sua TV: só quem tem o link entra.
 
 ### Atualizar sem computador
 
-No fim da página do celular, **Atualizar a Minha TV** baixa a versão mais nova
-do GitHub e instala na TV sozinha: a Minha TV fecha, volta com root e abre de
-novo. A página mostra cada passo e, no fim, de qual versão para qual foi.
-Temas, escolhas, favoritos e os vídeos e fotos de fundo continuam.
+Dá para atualizar de dois lugares:
+
+- **Na TV**, pelo controle: na aba **Temas**, o último bloco é **Atualizar**.
+  Ele mostra a versão instalada; OK procura a versão nova e instala.
+- **No celular**: no fim da página, **Atualizar a Minha TV**.
+
+Os dois fazem a mesma coisa: baixam a versão mais nova do GitHub e instalam
+na TV. A Minha TV fecha, volta com root e abre de novo. Cada passo aparece na
+tela (e no celular) e, no fim, de qual versão para qual foi. Temas, escolhas,
+favoritos e os vídeos e fotos de fundo continuam.
 
 De onde vem: a cada mudança na `main`, o workflow **LG TV** publica o pacote na
 release fixa `lgtv-latest` (`minha-tv.ipk` e `version.json`). A TV só instala
 uma versão **mais nova** que a dela (pelo número em `app/appinfo.json`) e só
 se o tamanho e o SHA-256 do arquivo baixado baterem com o `version.json`.
 
-- Precisa do `--autostart` (é ele que roda o servidor da página) e, uma vez,
-  de uma versão com esse botão (1.14.0) instalada pelo `install.sh`.
+- Precisa do `--autostart` (é ele que roda o servidor que faz a atualização)
+  e, uma vez, de uma versão com o botão (1.14.0 no celular, 1.15.0 na TV)
+  instalada pelo `install.sh`.
 - Os vídeos de fundo não estão no GitHub (veja
   [Imagem ou vídeo de fundo](#imagem-ou-vídeo-de-fundo)): a TV os guarda
   durante a instalação e os devolve depois.
