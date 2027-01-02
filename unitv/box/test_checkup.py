@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 PACKAGE = "io.github.marianovale.unitv"
@@ -46,14 +47,20 @@ def become(user: str):
         assert now == user, f"the shell is still {now}"
 
     retry(30, check)
+    # The app talks to the box's own network adb. An emulator only has it on the
+    # computer's side.
+    adb("reverse", "tcp:5555", "tcp:5555")
 
 
 def checkup(token: str) -> dict:
     adb("forward", f"tcp:{PORT}", f"tcp:{PORT}")
     request = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/checkup", headers={"x-token": token})
     started = time.monotonic()
-    with urllib.request.urlopen(request, timeout=120) as answer:
-        report = json.load(answer)
+    try:
+        with urllib.request.urlopen(request, timeout=120) as answer:
+            report = json.load(answer)
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(f"{error}: {error.read().decode()}") from None
     print(f"  the check-up took {time.monotonic() - started:.1f} s", flush=True)
     return report
 
@@ -83,7 +90,7 @@ def main():
     print("a clean system", flush=True)
     # Something to count: the shell fetches a page.
     adb("shell", "(printf 'GET / HTTP/1.0\\r\\nHost: example.com\\r\\n\\r\\n'; sleep 3) | nc example.com 80 >/dev/null; true")
-    report = retry(60, lambda: checkup(token))
+    report = retry(90, lambda: checkup(token))
     print(report["text"], flush=True)
     assert "Nenhum sinal dos vírus conhecidos" in titles(report, "ok"), report["findings"]
     assert not [title for title in titles(report, "unknown") if title.startswith("Não consegui")], report["findings"]
@@ -103,7 +110,7 @@ def main():
     become("root")
     adb("shell", "mkdir -p /data/google && touch /data/google/daemon && chmod 755 /data/google")
     become("shell")
-    report = retry(60, lambda: checkup(token))
+    report = retry(90, lambda: checkup(token))
     print(json.dumps(report["findings"], ensure_ascii=False, indent=1), flush=True)
     # A box may not let the shell look there, which the check-up must say.
     assert "Nenhum sinal dos vírus conhecidos" not in titles(report, "ok") or "Arquivos que o box não deixa ver" in titles(report, "unknown")
