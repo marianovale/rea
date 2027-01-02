@@ -279,6 +279,7 @@
       tab.appendChild(el('span', 'bar'));
       nav.appendChild(tab);
     }
+    markUpdate();
   }
 
   // Minimal tile: a line icon for the kind of app and its name.
@@ -349,15 +350,27 @@
   function updateLine(u) {
     if (!u) return 'Versão nova do GitHub';
     var latest = u.latest || '';
+    // The server's daily look found a newer version.
+    var fresh = u.available ? 'Nova versão: ' + u.available : null;
     switch (u.state) {
       case 'checking': return 'Procurando…';
       case 'downloading': return 'Baixando ' + latest + '…';
       case 'installing': return 'Instalando ' + latest + '…';
       case 'restarting': return 'Reiniciando…';
-      case 'current': return 'Já é a mais nova (' + u.installed + ')';
-      case 'updated': return 'Atualizada: ' + u.installed;
+      case 'current': return fresh || 'Já é a mais nova (' + u.installed + ')';
+      case 'updated': return fresh || 'Atualizada: ' + u.installed;
       case 'failed': return 'Não deu certo';
-      default: return u.installed ? 'Versão ' + u.installed : 'Versão nova do GitHub';
+      default: return fresh || (u.installed ? 'Versão ' + u.installed : 'Versão nova do GitHub');
+    }
+  }
+
+  // A dot on the Temas tab and on the tile while a newer version waits.
+  function markUpdate() {
+    var u = state.update;
+    var on = !!(u && u.available && !UPDATE_BUSY[u.state]);
+    var nodes = [tabNode('temas'), document.querySelector('[data-key="update:run"]')];
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i]) nodes[i].classList.toggle('has-update', on);
     }
   }
 
@@ -398,7 +411,12 @@
     state.update = u;
     var sub = document.querySelector('[data-key="update:run"] .sub');
     if (sub) sub.textContent = updateLine(u);
-    if (before && before.state !== u.state && u.message) toast(u.message, u.state === 'failed' ? 9000 : 4000);
+    markUpdate();
+    if (before && before.state !== u.state && u.message) {
+      toast(u.message, u.state === 'failed' ? 9000 : 4000);
+    } else if (before && u.available && u.available !== before.available && !UPDATE_BUSY[u.state]) {
+      toast('Versão nova ' + u.available + ': em Temas, Atualizar', 6000);
+    }
   }
 
   function renderRow() {
@@ -412,6 +430,7 @@
       var themes = Themes.list();
       for (var t = 0; t < themes.length; t++) track.appendChild(themeTile(themes[t]));
       if (sync.base) track.appendChild(updateTile());
+      markUpdate();
       setHint(phoneHint('OK aplica o tema'));
     } else if (state.tab === 'wallpaper') {
       var theme = state.theme;

@@ -1272,3 +1272,20 @@ test('update: HTTPS to the release trusts the roots the updater loads, not only 
     rmSync(f.dir, { recursive: true, force: true });
   }
 });
+
+test('update: the daily look tells of a newer version and installs nothing', async () => {
+  const f = await updateFixture();
+  const s = await startPhoneServer({ dir: f.dir, lunaSend: FAKE_INSTALLER, env: { ...f.env, MINHA_TV_CHECK_DELAY: '300' } });
+  try {
+    const events = await followUpdates(s);
+    const told = (await events.until((e) => e.available !== undefined, 5000)).pop();
+    events.close();
+    assert.deepEqual(told, { state: 'idle', message: '', installed: '1.13.2', available: f.version });
+    assert.deepEqual(await (await s.call('/api/update')).json(), told);
+    assert.equal(existsSync(join(f.dir, 'luna.log')), false, 'nothing was installed');
+    assert.equal(JSON.parse(readFileSync(join(f.app, 'appinfo.json'), 'utf8')).version, '1.13.2');
+  } finally {
+    s.stop();
+    f.release.close();
+  }
+});

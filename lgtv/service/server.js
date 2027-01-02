@@ -278,7 +278,7 @@ function handle(req, res) {
   if (route === '/api/update') {
     if (req.method === 'GET') { sendJson(res, 200, update.status()); return; }
     if (req.method === 'POST') {
-      if (!update.start(function (s) { push('update', s); })) {
+      if (!update.start()) {
         sendJson(res, 409, { error: 'a atualização já está em andamento', status: update.status() });
         return;
       }
@@ -324,6 +324,13 @@ function handle(req, res) {
 if (require.main === module) {
   common.token(); // create the access code before anyone asks for the link
   update.recover();
+  update.watch(function (s) { push('update', s); });
+  // A look at GitHub a little after start and then once a day, so the TV and
+  // the phone can say a new version is there. Installing waits for OK.
+  setTimeout(function () {
+    update.check();
+    setInterval(update.check, 24 * 60 * 60 * 1000);
+  }, process.env.MINHA_TV_CHECK_DELAY !== undefined ? Number(process.env.MINHA_TV_CHECK_DELAY) : 2 * 60 * 1000);
   var server = http.createServer(function (req, res) {
     try {
       handle(req, res);

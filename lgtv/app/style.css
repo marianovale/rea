@@ -149,6 +149,18 @@ body.wallpaper #hero { display: none; }
   position: relative;
   transition: color 0.12s;
 }
+/* A newer version waits (the Atualizar tile and its tab). */
+.tab.has-update::after,
+.tile.has-update .card::after {
+  content: '';
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ffd466;
+}
+.tab.has-update::after { top: -4px; right: -16px; }
+.tile.has-update .card::after { top: 16px; right: 16px; }
 .tab .bar {
   position: absolute;
   left: 0;

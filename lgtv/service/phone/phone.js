@@ -511,7 +511,10 @@
 
   function renderUpdate(u) {
     var installed = u.installed ? 'Versão instalada: ' + u.installed + '.' : '';
-    $('update-status').textContent = u.message ? u.message + (u.state === 'failed' ? ' ' + installed : '') : installed;
+    var text = u.message ? u.message + (u.state === 'failed' ? ' ' + installed : '') : installed;
+    // The TV's daily look found a newer version.
+    if (u.available && !UPDATE_BUSY[u.state]) text = 'Versão nova no GitHub: ' + u.available + '. ' + installed;
+    $('update-status').textContent = text;
     $('update').disabled = !!UPDATE_BUSY[u.state];
   }
 

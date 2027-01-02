@@ -13,13 +13,10 @@
 // Runs inside the phone server (root). ES5 and core modules only.
 var fs = require('fs');
 var path = require('path');
-var url = require('url');
-var http = require('http');
-var https = require('https');
-var tls = require('tls');
 var crypto = require('crypto');
 var childProcess = require('child_process');
 var common = require('./common');
+var net = require('./net');
 
 var RELEASE = process.env.MINHA_TV_RELEASE ||
   'https://github.com/marianovale/rea/releases/download/lgtv-latest/';
@@ -36,8 +33,6 @@ var RESTART_FILE = path.join(common.DATA_DIR, 'restart.sh');
 var MAX_INFO = 64 * 1024;
 // The package carries no videos; it is a few hundred KB.
 var MAX_IPK = 32 * 1024 * 1024;
-var MAX_REDIRECTS = 5;
-var NET_TIMEOUT = 30000;
 var INSTALL_TIMEOUT = 180000;
 
 var VERSION = /^(\d{1,6})\.(\d{1,6})\.(\d{1,6})$/;
@@ -93,98 +88,11 @@ function installedVersion() {
 
 // ---- Downloads ---------------------------------------------------------------
 
-// Root certificates for HTTPS. The TV's Node.js carries the roots of its
-// release year, without the ones GitHub and its file host use now (seen on a
-// UM7520: UNABLE_TO_GET_ISSUER_CERT_LOCALLY). Giving `ca` replaces Node's
-// list, so it gets certs.pem (shipped with the package), the TV system's
-// store, and Node's own list where Node can tell it (12.3 and later).
-var CA_FILES = process.env.MINHA_TV_CA_FILES !== undefined
-  ? process.env.MINHA_TV_CA_FILES.split(':').filter(Boolean)
-  : [path.join(__dirname, 'certs.pem'), '/etc/ssl/certs/ca-certificates.crt'];
-var PEM = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g;
-var caList = null;
-
-function roots() {
-  if (caList) return caList;
-  caList = [];
-  CA_FILES.forEach(function (file) {
-    var text;
-    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return; }
-    caList = caList.concat(text.match(PEM) || []);
-  });
-  if (caList.length && tls.rootCertificates) caList = caList.concat(tls.rootCertificates);
-  return caList;
-}
-
-function netError(e, host) {
-  var code = e && e.code;
-  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'ENETUNREACH') {
-    return new Error('a TV está sem internet');
-  }
-  return new Error('não consegui falar com ' + host + ' (' + (code || (e && e.message) || e) + ')');
-}
-
-// GETs address, following GitHub's redirect to its file host, and hands the
-// body to onData in chunks; done(err) once, at the end.
-function get(address, limit, onData, done, hops) {
-  var parsed = url.parse(address);
-  var client = parsed.protocol === 'https:' ? https : parsed.protocol === 'http:' ? http : null;
-  var finished = false;
-  function finish(err) {
-    if (finished) return;
-    finished = true;
-    done(err);
-  }
-  if (!client) { finish(new Error('endereço inválido: ' + address)); return; }
-  var options = {
-    protocol: parsed.protocol,
-    hostname: parsed.hostname,
-    port: parsed.port,
-    path: parsed.path,
-    headers: { 'User-Agent': 'minha-tv-updater', Accept: '*/*' }
-  };
-  if (client === https && roots().length) options.ca = roots();
-  var req = client.get(options, function (res) {
-    if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-      res.resume();
-      if ((hops || 0) >= MAX_REDIRECTS) { finish(new Error('o GitHub redirecionou demais')); return; }
-      finished = true;
-      get(url.resolve(address, res.headers.location), limit, onData, done, (hops || 0) + 1);
-      return;
-    }
-    if (res.statusCode !== 200) {
-      res.resume();
-      finish(new Error(res.statusCode === 404
-        ? 'o GitHub ainda não tem a versão para a TV (release lgtv-latest)'
-        : 'o GitHub respondeu HTTP ' + res.statusCode));
-      return;
-    }
-    var received = 0;
-    res.on('data', function (chunk) {
-      if (finished) return;
-      received += chunk.length;
-      if (received > limit) {
-        finish(new Error('arquivo maior que o esperado'));
-        req.abort();
-        return;
-      }
-      onData(chunk);
-    });
-    res.on('end', function () { finish(null); });
-    res.on('error', function (e) { finish(netError(e, parsed.hostname)); });
-  });
-  req.setTimeout(NET_TIMEOUT, function () {
-    finish(new Error('a conexão com ' + parsed.hostname + ' parou'));
-    req.abort();
-  });
-  req.on('error', function (e) { finish(netError(e, parsed.hostname)); });
-}
-
-function getText(address, limit, done) {
-  var chunks = [];
-  get(address, limit, function (chunk) { chunks.push(chunk); }, function (err) {
-    done(err, err ? null : Buffer.concat(chunks).toString('utf8'));
-  });
+// The release's files; a missing release gets a message of its own.
+function releaseError(err) {
+  return err && err.status === 404
+    ? new Error('o GitHub ainda não tem a versão para a TV (release lgtv-latest)')
+    : err;
 }
 
 // Downloads the package to file and checks it against version.json.
@@ -194,13 +102,13 @@ function download(address, file, info, done) {
   var received = 0;
   var failed = null;
   out.on('error', function (e) { failed = failed || e; });
-  get(address, info.size, function (chunk) {
+  net.get(address, info.size, function (chunk) {
     received += chunk.length;
     hash.update(chunk);
     out.write(chunk);
   }, function (err) {
     out.end(function () {
-      err = err || (failed && new Error('não consegui gravar na TV'));
+      err = releaseError(err) || (failed && new Error('não consegui gravar na TV'));
       if (!err && received !== info.size) err = new Error('download incompleto');
       if (!err && hash.digest('hex') !== info.sha256) err = new Error('o pacote baixado não confere (SHA-256)');
       done(err);
@@ -339,11 +247,44 @@ function restart() {
 var BUSY = { checking: true, downloading: true, installing: true, restarting: true };
 var status = { state: 'idle', message: '' };
 var listener = function () {};
+// The newest version the release had at the last look (daily, or an update).
+var seen = null;
 
 function current() {
-  var s = { state: status.state, message: status.message, installed: installedVersion() };
+  var installed = installedVersion();
+  var s = { state: status.state, message: status.message, installed: installed };
   if (status.latest) s.latest = status.latest;
+  // A newer version waits on GitHub: the TV and the phone point it out.
+  if (seen && installed && newer(seen, installed)) s.available = seen;
   return s;
+}
+
+// The server's one listener for every change (it pushes them live).
+function watch(onChange) {
+  listener = onChange || function () {};
+}
+
+// The release's version.json, checked; remembers its version.
+function fetchInfo(done) {
+  net.getText(RELEASE + 'version.json', MAX_INFO, function (err, text) {
+    if (err) { done(releaseError(err)); return; }
+    var parsed = parseInfo(text);
+    if (parsed.error) { done(new Error(parsed.error)); return; }
+    seen = parsed.info.version;
+    done(null, parsed.info);
+  });
+}
+
+// A quiet look at the release, installing nothing (the server does it once
+// a day). Tells the listener only when what it knows changed.
+function check(done) {
+  done = done || function () {};
+  if (BUSY[status.state]) { done(); return; }
+  var before = JSON.stringify(current());
+  fetchInfo(function () {
+    if (!BUSY[status.state] && JSON.stringify(current()) !== before) listener(current());
+    done();
+  });
 }
 
 function set(state, message, latest) {
@@ -365,19 +306,15 @@ function failed(err) {
   set('failed', 'Não foi possível atualizar: ' + (err && err.message || err) + '.' + note);
 }
 
-// Starts an update; onChange gets each status. Returns false when one is
-// already running.
-function start(onChange) {
+// Starts an update; the listener gets each status. Returns false when one
+// is already running.
+function start() {
   if (BUSY[status.state]) return false;
-  listener = onChange || function () {};
   var installed = installedVersion();
   status = { state: 'idle', message: '' };
   set('checking', 'Procurando atualização…');
-  getText(RELEASE + 'version.json', MAX_INFO, function (err, text) {
+  fetchInfo(function (err, info) {
     if (err) { failed(err); return; }
-    var parsed = parseInfo(text);
-    if (parsed.error) { failed(parsed.error); return; }
-    var info = parsed.info;
     if (!installed) { failed('não achei a versão instalada'); return; }
     if (!newer(info.version, installed)) {
       set('current', 'Já está na versão mais nova (' + installed + ').', info.version);
@@ -440,6 +377,8 @@ module.exports = {
   setAside: setAside,
   putBack: putBack,
   start: start,
+  check: check,
+  watch: watch,
   status: current,
   recover: recover
 };
