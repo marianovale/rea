@@ -238,6 +238,13 @@ function validate(input, themes) {
     else errors.push('lugar do clima inválido');
   }
 
+  // Which input is the UniTV box, and the link of its phone remote.
+  if (input.box !== undefined) {
+    var box = input.box === null ? null : cleanBox(input.box);
+    if (input.box === null || box) out.box = box;
+    else errors.push('box inválido (entrada ou link do controle)');
+  }
+
   if (input.idlePhotos !== undefined) {
     if (typeof input.idlePhotos === 'boolean') out.idlePhotos = input.idlePhotos;
     else errors.push('fotos no descanso inválido');
@@ -252,6 +259,21 @@ function validate(input, themes) {
   return { settings: out, errors: errors };
 }
 
+// { input, link? }: an input's app id, and the box remote's http(s) link
+// as the box shows it (http://IP:8787/#t=CODE), kept as given.
+function cleanBox(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (typeof value.input !== 'string' || !ID.test(value.input)) return null;
+  var out = { input: value.input };
+  if (value.link !== undefined && value.link !== null && value.link !== '') {
+    if (typeof value.link !== 'string' || value.link.length > 300) return null;
+    var parsed = require('url').parse(value.link);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) return null;
+    out.link = value.link;
+  }
+  return out;
+}
+
 // Applies a validated change. A wallpaper set to null goes back to default.
 function merge(current, change) {
   var next = JSON.parse(JSON.stringify(current || {}));
@@ -260,6 +282,7 @@ function merge(current, change) {
   if (change.idleSeconds !== undefined) next.idleSeconds = change.idleSeconds;
   if (change.idlePhotos !== undefined) next.idlePhotos = change.idlePhotos;
   if (change.weather !== undefined) next.weather = change.weather;
+  if (change.box !== undefined) next.box = change.box;
   if (change.photoSeconds !== undefined) next.photoSeconds = change.photoSeconds;
   if (change.wallpaper) {
     next.wallpaper = next.wallpaper || {};

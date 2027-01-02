@@ -629,8 +629,30 @@
     $('weather-off').onclick = function () { save({ weather: null }); };
   }
 
+  // ---- The UniTV box -----------------------------------------------------
+
+  function renderBox() {
+    var box = state.settings.box || null;
+    var inputs = state.catalog.inputs.map(function (p) { return [p.id, p.title]; });
+    chips($('box-inputs'), inputs.concat([[null, 'Nenhuma']]), box ? box.input : null, function (id) {
+      save({ box: id ? { input: id, link: box && box.link } : null });
+    });
+    if (document.activeElement !== $('box-link')) $('box-link').value = (box && box.link) || '';
+    $('box-open').hidden = !(box && box.link);
+    if (box && box.link) $('box-open').href = box.link;
+  }
+
+  function initBox() {
+    $('box-save').onclick = function () {
+      var box = state.settings.box;
+      if (!box) { fail('Escolha primeiro a entrada do box.'); return; }
+      save({ box: { input: box.input, link: $('box-link').value.trim() || undefined } });
+    };
+  }
+
   function render() {
     renderWeather();
+    renderBox();
     var eff = effective();
     renderThemes(eff);
     renderWalls(eff);
@@ -703,6 +725,7 @@
     initUpdate();
     initPhotos();
     initWeather();
+    initBox();
     render();
     status('conectado', 'ok');
     listen();

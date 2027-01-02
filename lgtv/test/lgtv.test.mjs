@@ -578,6 +578,17 @@ test('phone settings: changes are validated against what the app offers', () => 
     assert.equal(bad.errors.length, 7);
     assert.equal(bad.settings.theme, undefined);
     assert.equal(bad.settings.favorites, undefined);
+    // The UniTV box: an input id, and its remote's link kept as given.
+    const link = 'http://192.168.15.40:8787/#t=0a1b2c3d4e5f60718293a4b5';
+    assert.deepEqual({ ...common.validate({ box: { input: 'com.webos.app.hdmi2', link } }, themes).settings.box },
+      { input: 'com.webos.app.hdmi2', link });
+    assert.deepEqual({ ...common.validate({ box: { input: 'com.webos.app.hdmi2' } }, themes).settings.box },
+      { input: 'com.webos.app.hdmi2' });
+    assert.equal(common.validate({ box: null }, themes).settings.box, null);
+    for (const box of [{ input: 'hdmi 2' }, { input: 'com.webos.app.hdmi2', link: 'javascript:alert(1)' },
+      { input: 'com.webos.app.hdmi2', link: 'file:///etc/passwd' }, 'hdmi2']) {
+      assert.deepEqual(Array.from(common.validate({ box }, themes).errors), ['box inválido (entrada ou link do controle)']);
+    }
     // null puts a theme's wallpaper back to its default.
     const merged = common.merge({ wallpaper: { duna: 'a.mp4', diablo4: 'b.mp4' } }, { wallpaper: { duna: null } });
     assert.deepEqual(merged, { wallpaper: { diablo4: 'b.mp4' } });

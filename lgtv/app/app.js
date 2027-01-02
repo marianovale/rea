@@ -21,6 +21,7 @@
   var state = {
     points: [],          // launch points from the TV, in TV order
     inputs: null,        // TV inputs (Tiles.inputPoints); null until listed or unavailable
+    box: null,           // { input, link } from the phone: which input is the UniTV box
     loadError: null,     // text when the list could not be read
     limited: false,      // showing CONFIG.knownApps because the TV refused the list
     listed: false,       // whether the TV answered the first list request
@@ -136,12 +137,19 @@
     system('listInputs', {}, function (r) {
       var hidden = CONFIG.hidden || [];
       state.inputs = r.returnValue
-        ? Tiles.inputPoints(r.devices).filter(function (p) { return hidden.indexOf(p.id) < 0; })
+        ? Tiles.inputPoints(r.devices).filter(function (p) { return hidden.indexOf(p.id) < 0; }).map(boxed)
         : null;
       // Favorites can be inputs too.
       if (state.tab === 'entradas' || state.tab === 'favoritos') renderRow();
       renderHero();
     });
+  }
+
+  // The input the phone marked as the UniTV box gets its name and icon; its
+  // tile shows the QR code of the box's own phone remote (unitv/box).
+  function boxed(point) {
+    if (!state.box || point.id !== state.box.input) return point;
+    return { id: point.id, title: 'UniTV', glyph: 'box', live: point.live, input: point.title };
   }
 
   function checkRoot() {
@@ -424,7 +432,7 @@
     var message = document.getElementById('row-message');
     track.innerHTML = '';
     message.hidden = true;
-    showPhoneQr(state.tab === 'temas' || state.tab === 'wallpaper');
+    showQr();
 
     if (state.tab === 'temas') {
       var themes = Themes.list();
@@ -539,6 +547,7 @@
       }
     }
     if (node.className.indexOf('tile') >= 0) keepInRow(node);
+    showQr();
   }
 
   // Slides the row so the focused tile is fully visible.
@@ -789,6 +798,11 @@
       armIdle();
     }
     if (s.photoSeconds !== undefined) CONFIG.photoSeconds = s.photoSeconds;
+    if (s.box !== undefined && JSON.stringify(s.box) !== JSON.stringify(state.box)) {
+      state.box = s.box;
+      refreshInputs();
+      showQr();
+    }
     if (s.idlePhotos !== undefined && s.idlePhotos !== (CONFIG.idlePhotos !== false)) {
       CONFIG.idlePhotos = s.idlePhotos;
       albumChanged();
@@ -816,18 +830,28 @@
     return sync.url ? 'Pelo celular: ' + sync.url : text;
   }
 
-  // The same link as a QR code, so the phone's camera opens it. Drawn once
-  // per link; hidden until the server has given one.
+  // A link as a QR code, so the phone's camera opens it: the box's remote
+  // while the UniTV tile has focus, the phone page on the Temas and Papel de
+  // parede tabs. Drawn once per link; hidden until there is a link.
   var qrLink = null;
 
-  function showPhoneQr(visible) {
+  function showQr() {
+    var link = null;
+    var text = 'Aponte a câmera<br>do celular';
+    if (state.box && state.box.link && state.focusKey === 'app:' + state.box.input) {
+      link = state.box.link;
+      text = 'Controle do box<br>pelo celular';
+    } else if (state.tab === 'temas' || state.tab === 'wallpaper') {
+      link = sync.url;
+    }
     var box = document.getElementById('phone-qr');
-    var on = !!(visible && sync.url && window.QR);
-    if (on && qrLink !== sync.url) {
+    var on = !!(link && window.QR);
+    if (on && qrLink !== link) {
       // About 240 px whatever the link's length, in whole pixels per module.
-      var modules = QR.encode(sync.url).size + 8;
-      box.querySelector('.qr-code').innerHTML = QR.svg(sync.url, Math.max(3, Math.floor(240 / modules)));
-      qrLink = sync.url;
+      var modules = QR.encode(link).size + 8;
+      box.querySelector('.qr-code').innerHTML = QR.svg(link, Math.max(3, Math.floor(240 / modules)));
+      box.querySelector('.qr-text').innerHTML = text; // fixed markup above
+      qrLink = link;
     }
     box.hidden = !on;
   }
