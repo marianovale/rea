@@ -247,8 +247,25 @@ continuam depois das atualizações.
 Na seção **Clima**, procure a cidade e toque nela. O estado e o país aparecem
 para diferenciar cidades com o mesmo nome. A TV mostra, ao lado do relógio, um
 ícone, a temperatura e a máxima/mínima do dia; no descanso, uma linha embaixo
-da data. Os dados vêm do [Open-Meteo](https://open-meteo.com) (gratuito, sem
-conta), buscados pela TV a cada 30 minutos. **Tirar o clima da TV** desliga.
+da data. A TV busca a cada 30 minutos, de cada fonte o que ela tem de melhor:
+
+- **Agora**: o que a estação automática do [INMET](https://portal.inmet.gov.br)
+  mais perto da cidade **mediu** na última hora (em Diamantina, a A537, no
+  aeroporto). Sem estação a até 30 km, ou com a hora vazia ou com mais de 2
+  horas, vale o METAR do aeroporto mais perto
+  ([aviationweather.gov](https://aviationweather.gov/data/api/)); sem nenhum
+  dos dois, a temperatura do modelo do [Open-Meteo](https://open-meteo.com).
+  O céu da hora sai da chuva e do sol que a estação mediu (ela não tem sensor
+  de nuvens, então é uma estimativa).
+- **Máxima e mínima**: a previsão do
+  [CPTEC/INPE](https://www.cptec.inpe.br) para a cidade (pela
+  [BrasilAPI](https://brasilapi.com.br)); fora do Brasil, ou se o CPTEC não
+  responder, a do Open-Meteo.
+
+O celular diz de onde veio cada número ("Medido na estação do INMET A537 às
+11:00"). O endereço do INMET não é uma API documentada (é o que o site deles
+usa) e só responde de dentro do Brasil; se ele sair do ar, a TV cai nas outras
+fontes sozinha. Nenhuma fonte pede conta ou chave. **Tirar o clima da TV** desliga.
 
 ### Box UniTV
 
@@ -506,10 +523,12 @@ encaminhado, para trazer isso para a Minha TV sem mexer na tela original.
 - O álbum do descanso é `service/album.js` (fotos conferidas pelo conteúdo,
   só imagens). A tela carrega cada foto antes de mostrá-la e pula a que
   falhar.
-- O clima é `service/weather.js`: procura a cidade (geocoding do Open-Meteo),
-  busca a previsão e passa adiante só o que a TV mostra (temperatura, tipo de
-  tempo pelo código WMO, máxima e mínima). Se uma busca falhar, a TV continua
-  mostrando a última.
+- O clima é `service/weather.js`: procura a cidade (geocoding do Open-Meteo,
+  que dá o estado e o país), acha o código do IBGE e o do CPTEC da cidade uma
+  vez, e a cada busca junta a medição (INMET ou METAR, só se tiver até 2 horas
+  e for de até 30 km) com a previsão do dia (CPTEC, ou Open-Meteo). Passa
+  adiante só o que a TV mostra, com a fonte de cada parte; dia ou noite vem da
+  altura do sol no lugar. Se tudo falhar, a TV continua mostrando a última.
 - O relógio da LG é `service/clock.js`. Ele lê e troca a preferência
   `timeZone` do serviço de sistema (`com.palm.systemservice`), que é a dona do
   `/etc/localtime`, com a entrada da própria lista da TV
