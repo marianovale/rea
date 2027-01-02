@@ -366,6 +366,56 @@ body.wallpaper #hero { display: none; }
 }
 
 body.idle #ui { opacity: 0; }
+
+/* ---- Our "sem sinal" screen --------------------------------------------- */
+
+#nosignal {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.62);
+}
+#nosignal[hidden] { display: none; }
+body.modal #ui { opacity: 0.1; }
+body.idle #nosignal { opacity: 0; }
+.ns-card { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.ns-mark { position: relative; width: 240px; height: 240px; }
+.ns-icon {
+  position: absolute;
+  left: 70px;
+  top: 70px;
+  width: 100px;
+  height: 100px;
+  opacity: 0.9;
+}
+.ns-icon svg { width: 100%; height: 100%; }
+/* Rings that spread out and fade: looking for a signal. */
+.ns-ring {
+  position: absolute;
+  left: 20px;
+  top: 20px;
+  width: 196px;
+  height: 196px;
+  border: 2px solid rgba(255, 255, 255, 0.5);
+  border-radius: 50%;
+  opacity: 0;
+  -webkit-animation: ns-wave 3.6s ease-out infinite;
+  animation: ns-wave 3.6s ease-out infinite;
+}
+.ns-ring:nth-child(2) { -webkit-animation-delay: 1.2s; animation-delay: 1.2s; }
+.ns-ring:nth-child(3) { -webkit-animation-delay: 2.4s; animation-delay: 2.4s; }
+@-webkit-keyframes ns-wave {
+  0% { opacity: 0.7; -webkit-transform: scale(0.5); }
+  100% { opacity: 0; -webkit-transform: scale(1.2); }
+}
+@keyframes ns-wave {
+  0% { opacity: 0.7; transform: scale(0.5); }
+  100% { opacity: 0; transform: scale(1.2); }
+}
+.ns-title { font-size: 64px; line-height: 1.1; margin: 28px 0 0; font-weight: normal; }
+.ns-text { font-size: 28px; line-height: 1.5; margin: 20px 0 0; opacity: 0.8; }
+.ns-actions { display: flex; margin-top: 48px; }
+.ns-actions .btn:last-child { margin-right: 0; }
 body.idle #ambient { opacity: 1; }
 
 /* The album: two photos crossfade, on black; the time stays readable. */

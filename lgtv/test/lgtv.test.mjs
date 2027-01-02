@@ -76,7 +76,7 @@ test('the ipk has the webOS layout for the app, its root service and packageinfo
 
     const service = `./usr/palm/services/${serviceId}/`;
     assert.ok(serviceId.startsWith(appId + '.'));
-    for (const file of ['service.js', 'server.js', 'update.js', 'net.js', 'album.js', 'weather.js', 'ssap.js', 'clock.js', 'ssap-pairing.json', 'ssap-pairing.LICENSE', 'certs.pem']) {
+    for (const file of ['service.js', 'server.js', 'update.js', 'net.js', 'album.js', 'weather.js', 'ssap.js', 'clock.js', 'signal.js', 'ssap-pairing.json', 'ssap-pairing.LICENSE', 'certs.pem']) {
       assert.ok(data.has(service + file), file);
     }
     // The updater installs the boot script from the package.
@@ -632,6 +632,7 @@ esac
       MINHA_TV_DATA_DIR: join(dir, 'data'),
       MINHA_TV_APP_DIR: APP_DIR_IN_REPO,
       MINHA_TV_PORT: '0',
+      MINHA_TV_NOSIGNAL: 'off', // the input watcher runs where a test asks for it
       // No test reaches the real weather sources.
       ...Object.fromEntries(['WEATHER', 'GEOCODING', 'INMET', 'IBGE', 'CPTEC', 'METAR']
         .map((k) => [`MINHA_TV_${k}_URL`, `http://127.0.0.1:9/${k.toLowerCase()}`])),
@@ -1600,6 +1601,97 @@ test('weather: a TV without internet gets a reason, not a temperature', async ()
     assert.match(w.error, /não consegui falar com 127\.0\.0\.1 \(ECONNREFUSED\)/);
   } finally {
     s.stop();
+  }
+});
+
+// Lines as LG's input app writes them to /var/log/inputcommon (trimmed).
+const INPUT_LOG = [
+  '[2027-01-02T11:20:01.000Z:100.1] Debug (com.webos.app.hdmi3) - onResponseGetVideoState:[VideoStateService]onResponseGetVideoState:OldXboxSession1',
+  '[2027-01-02T11:35:06.048Z:33379.6] Debug (com.webos.app.hdmi1) - onResponseGetVideoState:[VideoStateService]onResponseGetVideoState:eb71F14e0EcdAE60b2BC94B6091B1FC',
+  '[2027-01-02T11:35:07.619Z:33381.2] Debug (com.webos.app.hdmi1) - triggered:[NoSignalPhoto]DelayTimer onTriggered:true',
+  '[2027-01-02T11:40:00.000Z:33600.0] Debug (com.webos.app.hdmi1) - onResponseGetVideoState:[VideoStateService]onResponseGetVideoState:BFEA52AFf0CEFC9ecf6B34A9b9fE0Eb',
+].join('\n');
+
+test('no signal: the input session and its signal are read as LG\'s app leaves them', () => {
+  const signal = requireCjs(fileURLToPath(new URL('../service/signal.js', import.meta.url)));
+  assert.equal(signal.sessionFrom(INPUT_LOG, 'com.webos.app.hdmi1'), 'BFEA52AFf0CEFC9ecf6B34A9b9fE0Eb', 'the newest session of that app');
+  assert.equal(signal.sessionFrom(INPUT_LOG, 'com.webos.app.hdmi3'), 'OldXboxSession1');
+  assert.equal(signal.sessionFrom(INPUT_LOG, 'com.webos.app.hdmi4'), null);
+  assert.equal(signal.sessionFrom('', 'com.webos.app.hdmi1'), null);
+  // Replies seen on the TV: HDMI 1 with nothing plugged in, and a wrong id.
+  assert.equal(signal.noSignal({ returnValue: true, externalInputId: 'BFEA52AFf0CEFC9ecf6B34A9b9fE0Eb',
+    signalState: { videoSignalState: 'bad', screensaverType: 'NO_SIGNAL' } }), true);
+  assert.equal(signal.noSignal({ returnValue: true, signalState: { videoSignalState: 'good', screensaverType: '' } }), false);
+  assert.equal(signal.noSignal({ returnValue: false, errorCode: 'EXTERNALINPUT_ERROR_1001', errorText: 'Not applicable state' }), null);
+  assert.equal(signal.isInputApp('com.webos.app.hdmi4'), true);
+  assert.equal(signal.isInputApp('com.webos.app.externalinput.av1'), true);
+  assert.equal(signal.isInputApp('com.webos.app.livetv'), false);
+  assert.equal(signal.isInputApp('youtube.leanback.v4'), false);
+});
+
+// A luna-send that plays the TV's subscriptions (-i): the TV box comes to
+// the front; its session first answers "Not applicable" (the app's old
+// session), then the new one has no signal. Plain calls are logged.
+function fakeInputTv(dir, { signalReplies }) {
+  writeFileSync(join(dir, 'inputcommon'), INPUT_LOG.replace(/hdmi1/g, 'hdmi4'));
+  return `#!/bin/sh
+if [ "$1" = "-i" ]; then
+  case "$2" in
+    *getForegroundAppInfo)
+      echo '{"appId":"io.github.marianovale.lgtv","returnValue":true}'
+      sleep 0.2
+      echo '{"appId":"com.webos.app.hdmi4","returnValue":true}'
+      sleep 5 ;;
+    *getSignalState)
+      echo "$2 $3" >> "${dir}/signal.log"
+      case "$3" in
+${signalReplies.map(([id, reply]) => `        *${id}*) echo '${JSON.stringify(reply)}' ;;`).join('\n')}
+      esac
+      sleep 5 ;;
+  esac
+  exit 0
+fi
+echo "$3 $4" >> "${dir}/luna.log"
+echo '{"returnValue":true}'
+`;
+}
+
+test('no signal: an input left without a picture brings Minha TV back, with the input named', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lgtv-nosignal-'));
+  const lunaSend = fakeInputTv(dir, { signalReplies: [
+    ['BFEA52AFf0CEFC9ecf6B34A9b9fE0Eb', { returnValue: true, signalState: { videoSignalState: 'bad', screensaverType: 'NO_SIGNAL' } }],
+  ] });
+  const s = await startPhoneServer({ dir, lunaSend, env: {
+    MINHA_TV_NOSIGNAL: 'on', MINHA_TV_NOSIGNAL_GRACE: '300', MINHA_TV_NOSIGNAL_POLL: '50', MINHA_TV_INPUT_LOG: join(dir, 'inputcommon'),
+  } });
+  try {
+    await waitFor(() => existsSync(join(dir, 'luna.log')) && /launch/.test(readFileSync(join(dir, 'luna.log'), 'utf8')), 5000);
+    const launches = readFileSync(join(dir, 'luna.log'), 'utf8').split('\n').filter((l) => /applicationManager\/launch/.test(l));
+    assert.equal(launches.length, 1);
+    assert.deepEqual(JSON.parse(launches[0].split(' ').slice(1).join(' ')), { id: 'io.github.marianovale.lgtv', params: { noSignal: 'com.webos.app.hdmi4' } });
+    assert.match(readFileSync(join(dir, 'signal.log'), 'utf8'),
+      /getSignalState \{"externalInputId":"BFEA52AFf0CEFC9ecf6B34A9b9fE0Eb","subscribe":true\}/);
+  } finally {
+    s.stop();
+  }
+});
+
+test('no signal: an input with a picture, or without a known session, is left alone', async () => {
+  for (const reply of [{ returnValue: true, signalState: { videoSignalState: 'good', screensaverType: '' } },
+    { returnValue: false, errorCode: 'EXTERNALINPUT_ERROR_1001', errorText: 'Not applicable state' }]) {
+    const dir = mkdtempSync(join(tmpdir(), 'lgtv-nosignal-'));
+    const lunaSend = fakeInputTv(dir, { signalReplies: [['BFEA52AFf0CEFC9ecf6B34A9b9fE0Eb', reply]] });
+    const s = await startPhoneServer({ dir, lunaSend, env: {
+      MINHA_TV_NOSIGNAL: 'on', MINHA_TV_NOSIGNAL_GRACE: '0', MINHA_TV_NOSIGNAL_POLL: '50', MINHA_TV_INPUT_LOG: join(dir, 'inputcommon'),
+    } });
+    try {
+      await waitFor(() => existsSync(join(dir, 'signal.log')), 5000);
+      await new Promise((r) => setTimeout(r, 800));
+      const log = existsSync(join(dir, 'luna.log')) ? readFileSync(join(dir, 'luna.log'), 'utf8') : '';
+      assert.doesNotMatch(log, /applicationManager\/launch/);
+    } finally {
+      s.stop();
+    }
   }
 });
 

@@ -38,6 +38,7 @@ var album = require('./album');
 var weather = require('./weather');
 var ssap = require('./ssap');
 var clock = require('./clock');
+var signal = require('./signal');
 
 var MAX_BODY = 64 * 1024;
 var PHONE_DIR = path.join(__dirname, 'phone');
@@ -432,6 +433,8 @@ if (require.main === module) {
     setInterval(fixClock, 60 * 60 * 1000);
   }, process.env.MINHA_TV_CLOCK_DELAY !== undefined ? Number(process.env.MINHA_TV_CLOCK_DELAY) : 60 * 1000);
   weather.use(common.readSettings().settings.weather);
+  // An input with no signal brings Minha TV back (signal.js).
+  if (process.env.MINHA_TV_NOSIGNAL !== 'off') signal.start();
   // A look at GitHub a little after start and then once a day, so the TV and
   // the phone can say a new version is there. Installing waits for OK.
   setTimeout(function () {
@@ -445,6 +448,8 @@ if (require.main === module) {
       sendJson(res, 500, { error: String(e && e.message || e) });
     }
   });
+  // Stopped (e.g. for an update): exit, so exit handlers end child processes.
+  process.on('SIGTERM', function () { process.exit(0); });
   // Anything unexpected: exit, and autostart.sh starts a fresh server.
   process.on('uncaughtException', function (e) {
     console.error('minha-tv server: ' + (e && e.stack || e));

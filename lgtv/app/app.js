@@ -142,6 +142,7 @@
       // Favorites can be inputs too.
       if (state.tab === 'entradas' || state.tab === 'favoritos') renderRow();
       renderHero();
+      renderNoSignal(); // the input's name, once the inputs are known
     });
   }
 
@@ -521,7 +522,9 @@
   // ---- Focus --------------------------------------------------------------
 
   function focusables() {
-    return Array.prototype.filter.call(document.querySelectorAll('.focusable'), function (node) {
+    // Our "sem sinal" screen holds the focus while it is up.
+    var scope = noSignal.appId ? '#nosignal .focusable' : '#ui .focusable';
+    return Array.prototype.filter.call(document.querySelectorAll(scope), function (node) {
       // offsetParent is null for anything inside a hidden section (e.g. the
       // hero when showHero is off), so those stop being reachable.
       return !node.hidden && node.offsetParent !== null;
@@ -621,6 +624,12 @@
       chooseWallpaper(key.slice(5));
     } else if (key === 'update:run') {
       startUpdate();
+    } else if (key === 'nosignal:retry') {
+      var input = noSignal.appId;
+      hideNoSignal();
+      launch(input);
+    } else if (key === 'nosignal:home') {
+      hideNoSignal();
     }
   }
 
@@ -928,6 +937,50 @@
     return wasIdle;
   }
 
+  // ---- No signal ----------------------------------------------------------
+
+  // An input with no signal (the box or the console switched off): the
+  // server (signal.js) brings Minha TV back with { noSignal: appId } as the
+  // launch parameters, and this screen says so, instead of LG's.
+  var noSignal = { appId: null, back: null };
+
+  function launchParams(detail) {
+    var raw = detail !== undefined && detail !== null ? detail : window.PalmSystem && PalmSystem.launchParams;
+    if (raw && typeof raw === 'object') return raw;
+    try { return raw ? JSON.parse(raw) || {} : {}; } catch (e) { return {}; }
+  }
+
+  function renderNoSignal() {
+    if (!noSignal.appId) return;
+    var point = findPoint(noSignal.appId);
+    var box = document.getElementById('nosignal');
+    box.querySelector('.ns-icon').innerHTML = Tiles.svg((point && point.glyph) || 'input');
+    box.querySelector('.ns-title').textContent = (point ? point.title : 'A entrada') + ' está sem sinal';
+  }
+
+  function showNoSignal(appId) {
+    if (!noSignal.appId) noSignal.back = state.focusKey;
+    noSignal.appId = appId;
+    renderNoSignal();
+    document.getElementById('nosignal').hidden = false;
+    document.body.classList.add('modal');
+    wake();
+    setFocus(document.querySelector('[data-key="nosignal:retry"]'));
+  }
+
+  function hideNoSignal() {
+    noSignal.appId = null;
+    document.getElementById('nosignal').hidden = true;
+    document.body.classList.remove('modal');
+    var back = noSignal.back && document.querySelector('#ui [data-key="' + cssEscape(noSignal.back) + '"]');
+    setFocus(back && back.offsetParent !== null ? back : topNode());
+  }
+
+  function checkLaunch(detail) {
+    var params = launchParams(detail);
+    if (typeof params.noSignal === 'string') showNoSignal(params.noSignal);
+  }
+
   // ---- Weather ------------------------------------------------------------
 
   // The place is chosen on the phone; the server (weather.js) fetches the
@@ -1084,7 +1137,8 @@
         break;
       case KEY.BACK:
         // This is the home screen: Back returns to the top, never exits.
-        setFocus(topNode());
+        if (noSignal.appId) hideNoSignal();
+        else setFocus(topNode());
         break;
       default:
         return;
@@ -1149,9 +1203,13 @@
     document.addEventListener('mousemove', wake);
     // Opened again from the launcher, or brought back to the front: show the
     // whole screen, and apps may have been installed or removed meanwhile.
-    document.addEventListener('webOSRelaunch', function () {
+    // With handlesRelaunch the app must ask to come to the front itself;
+    // without it, opening Minha TV from an input left the input in front.
+    document.addEventListener('webOSRelaunch', function (e) {
+      if (window.PalmSystem && PalmSystem.activate) PalmSystem.activate();
       wake();
       refresh();
+      checkLaunch(e && e.detail);
     });
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) stopAlbum();
@@ -1168,6 +1226,7 @@
     armIdle();
     refresh();
     startSync();
+    checkLaunch();
   }
 
   start();

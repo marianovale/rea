@@ -66,6 +66,21 @@
 
   <!-- Idle screen: the wallpaper, or the phone's photos, and the time (see
        app.js "Idle" and "Album"). -->
+  <!-- Our own "sem sinal" screen (signal.js on the server brings us back). -->
+  <div id="nosignal" class="layer" hidden>
+    <div class="ns-card">
+      <div class="ns-mark">
+        <span class="ns-ring"></span><span class="ns-ring"></span><span class="ns-ring"></span>
+        <span class="ns-icon"></span>
+      </div>
+      <h2 class="ns-title display"></h2>
+      <p class="ns-text">Parece que o aparelho está desligado ou com o cabo solto.<br>Ligue-o e tente de novo.</p>
+      <div class="ns-actions">
+        <div class="btn primary focusable" data-key="nosignal:retry">Tentar de novo</div>
+        <div class="btn secondary focusable" data-key="nosignal:home">Voltar ao início</div>
+      </div>
+    </div>
+  </div>
   <div id="album" class="layer"><div class="photo"></div><div class="photo"></div></div>
   <div id="ambient">
     <div id="ambient-time" class="display"></div>
