@@ -1334,3 +1334,86 @@ test('update: the daily look tells of a newer version and installs nothing', asy
     f.release.close();
   }
 });
+
+// Replies shaped like Open-Meteo's (see open-meteo.com/en/docs and
+// open-meteo.com/en/docs/geocoding-api).
+const OPEN_METEO_FORECAST = {
+  latitude: -23.5, longitude: -46.625, utc_offset_seconds: -10800, timezone: 'America/Sao_Paulo',
+  current_units: { time: 'iso8601', interval: 'seconds', temperature_2m: '°C', weather_code: 'wmo code', is_day: '' },
+  current: { time: '2027-01-02T10:00', interval: 900, temperature_2m: 24.6, weather_code: 61, is_day: 1 },
+  daily_units: { time: 'iso8601', temperature_2m_max: '°C', temperature_2m_min: '°C' },
+  daily: { time: ['2027-01-02'], temperature_2m_max: [28.4], temperature_2m_min: [18.5] },
+};
+const OPEN_METEO_PLACES = {
+  results: [
+    { id: 3448439, name: 'São Paulo', latitude: -23.5475, longitude: -46.63611, country_code: 'BR',
+      timezone: 'America/Sao_Paulo', country: 'Brasil', admin1: 'São Paulo' },
+    { id: 1, name: 'São Paulo de Olivença', latitude: -3.37833, longitude: -68.8725, country: 'Brasil', admin1: 'Amazonas' },
+    { id: 2, name: 'Sem coordenadas', country: 'Brasil' },
+  ],
+  generationtime_ms: 1.2,
+};
+
+test('weather: Open-Meteo replies become the facts the TV shows', () => {
+  const weather = requireCjs(fileURLToPath(new URL('../service/weather.js', import.meta.url)));
+  assert.deepEqual({ ...weather.parseForecast(OPEN_METEO_FORECAST) },
+    { temp: 25, kind: 'rain', text: 'Chuva', day: true, max: 28, min: 19 });
+  // What Open-Meteo leaves out stays out; no temperature means nothing to show.
+  assert.deepEqual({ ...weather.parseForecast({ current: { temperature_2m: -0.4, weather_code: 42 } }) }, { temp: 0 });
+  assert.equal(weather.parseForecast({ current: {} }), null);
+  assert.equal(weather.parseForecast({ error: true, reason: 'x' }), null);
+  assert.deepEqual(JSON.parse(JSON.stringify(weather.parsePlaces(OPEN_METEO_PLACES))), [
+    { name: 'São Paulo', latitude: -23.5475, longitude: -46.6361, region: 'São Paulo, Brasil' },
+    { name: 'São Paulo de Olivença', latitude: -3.3783, longitude: -68.8725, region: 'Amazonas, Brasil' },
+  ]);
+  assert.deepEqual(Array.from(weather.parsePlaces({ generationtime_ms: 1 })), []); // no match: no results key
+  assert.equal(weather.cleanPlace({ name: 'X', latitude: 91, longitude: 0 }), null);
+  assert.equal(weather.cleanPlace({ name: '', latitude: 0, longitude: 0 }), null);
+});
+
+test('weather: the chosen place is fetched, pushed live, searched and turned off', async () => {
+  const seen = [];
+  const meteo = createServer((req, res) => {
+    seen.push(req.url);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(req.url.startsWith('/search') ? OPEN_METEO_PLACES : OPEN_METEO_FORECAST));
+  });
+  await new Promise((r) => meteo.listen(0, '127.0.0.1', r));
+  const at = `http://127.0.0.1:${meteo.address().port}`;
+  const s = await startPhoneServer({ env: { MINHA_TV_WEATHER_URL: `${at}/forecast`, MINHA_TV_GEOCODING_URL: `${at}/search` } });
+  try {
+    const found = await (await s.call('/api/places?q=' + encodeURIComponent('São Paulo'))).json();
+    assert.equal(found.places[0].name, 'São Paulo');
+    assert.match(seen[0], /^\/search\?name=S%C3%A3o%20Paulo&count=8&language=pt&format=json$/);
+    assert.deepEqual(await (await s.call('/api/places?q=a')).json(), { places: [] });
+
+    const pushed = readEvents(`${s.base}/api/events?t=${s.code}`, (w) => w.some((x) => x && x.temp !== undefined), 'weather');
+    await new Promise((r) => setTimeout(r, 200)); // let the listener connect
+    assert.equal((await s.call('/api/settings', { method: 'POST', body: { weather: { name: 'Lá', latitude: 100, longitude: 0 } } })).status, 400);
+    assert.equal((await s.call('/api/settings', { method: 'POST', body: { weather: found.places[0] } })).status, 200);
+    const live = (await pushed).pop();
+    assert.deepEqual({ ...live, at: 0 }, { temp: 25, kind: 'rain', text: 'Chuva', day: true, max: 28, min: 19, place: 'São Paulo', at: 0 });
+    assert.match(seen[seen.length - 1], /^\/forecast\?latitude=-23.5475&longitude=-46.6361&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1$/);
+    assert.equal((await (await s.call('/api/weather')).json()).weather.temp, 25);
+
+    assert.equal((await s.call('/api/settings', { method: 'POST', body: { weather: null } })).status, 200);
+    assert.deepEqual(await (await s.call('/api/weather')).json(), { weather: null });
+  } finally {
+    s.stop();
+    meteo.close();
+  }
+});
+
+test('weather: a TV without internet gets a reason, not a temperature', async () => {
+  const s = await startPhoneServer({ env: { MINHA_TV_WEATHER_URL: 'http://127.0.0.1:9/forecast' } });
+  try {
+    const pushed = readEvents(`${s.base}/api/events?t=${s.code}`, (w) => w.some((x) => x && x.error), 'weather');
+    await new Promise((r) => setTimeout(r, 200));
+    await s.call('/api/settings', { method: 'POST', body: { weather: { name: 'Rio', latitude: -22.9, longitude: -43.2 } } });
+    const w = (await pushed).pop();
+    assert.equal(w.place, 'Rio');
+    assert.match(w.error, /não consegui falar com 127\.0\.0\.1 \(ECONNREFUSED\)/);
+  } finally {
+    s.stop();
+  }
+});

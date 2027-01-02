@@ -75,6 +75,18 @@
     </section>
 
     <section>
+      <h2>Clima</h2>
+      <p class="hint">Temperatura e máxima/mínima do dia ao lado do relógio, e no descanso. Vem do Open-Meteo, a cada 30 minutos.</p>
+      <p id="weather-now" class="label"></p>
+      <div class="search-row">
+        <input id="place-query" class="field" type="search" placeholder="Sua cidade" maxlength="80" autocomplete="off">
+        <button id="place-search" class="secondary" type="button">Procurar</button>
+      </div>
+      <div id="places" class="list"></div>
+      <button id="weather-off" class="secondary" type="button" hidden>Tirar o clima da TV</button>
+    </section>
+
+    <section>
       <h2>Atualização</h2>
       <p class="hint">Baixa a versão mais nova do GitHub e instala na TV, sem computador. Seus temas, escolhas e vídeos de fundo continuam.</p>
       <p id="update-status" class="label"></p>

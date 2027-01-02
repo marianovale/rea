@@ -140,6 +140,8 @@ button.row { width: 100%; color: inherit; font: inherit; text-align: left; }
 
 .actions-row { margin-top: 4px; }
 
+[hidden] { display: none !important; }
+
 .error {
   margin: 16px;
   padding: 14px 16px;
@@ -148,6 +150,11 @@ button.row { width: 100%; color: inherit; font: inherit; text-align: left; }
   color: #ffb4a8;
 }
 .row.pick { cursor: pointer; }
+
+.search-row { display: flex; align-items: stretch; gap: 8px; }
+.search-row .field { flex: 1; width: auto; min-width: 0; }
+.search-row .secondary { flex: none; width: auto; margin-top: 0; min-height: 0; padding: 0 16px; }
+#places { margin-top: 8px; }
 
 .photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 12px 0; }
 .photo { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: #000 center / cover no-repeat; }

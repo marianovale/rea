@@ -5,7 +5,7 @@
   var code = (location.hash.match(/t=([0-9a-f]+)/) || [])[1] || '';
   var IDLE = [[0, 'Desligado'], [15, '15 s'], [30, '30 s'], [60, '1 min'], [120, '2 min'], [300, '5 min']];
   var PHOTO_SECONDS = [[10, '10 s'], [20, '20 s'], [60, '1 min'], [300, '5 min']];
-  var state = { settings: {}, defaults: {}, catalog: null, photos: [] };
+  var state = { settings: {}, defaults: {}, catalog: null, photos: [], weather: null };
 
   function $(id) { return document.getElementById(id); }
 
@@ -577,7 +577,60 @@
     };
   }
 
+  // ---- Weather --------------------------------------------------------------
+
+  function renderWeather() {
+    var place = state.settings.weather;
+    var w = state.weather;
+    var text = 'Desligado: escolha a cidade.';
+    if (place) {
+      text = place.name + (place.region ? ' (' + place.region + ')' : '');
+      if (w && w.place === place.name && typeof w.temp === 'number') {
+        text += ': ' + w.temp + '°' + (w.text ? ', ' + w.text.toLowerCase() : '') +
+          (typeof w.max === 'number' ? ' · máx ' + w.max + '° mín ' + w.min + '°' : '');
+      } else if (w && w.error) {
+        text += ': não consegui buscar (' + w.error + ').';
+      } else {
+        text += ': buscando…';
+      }
+    }
+    $('weather-now').textContent = text;
+    $('weather-off').hidden = !place;
+  }
+
+  function initWeather() {
+    function searchPlaces() {
+      var q = $('place-query').value.trim();
+      var box = $('places');
+      box.innerHTML = '';
+      if (q.length < 2) return;
+      box.appendChild(el('p', 'hint', 'Procurando…'));
+      api('GET', '/api/places?q=' + encodeURIComponent(q)).then(function (res) {
+        box.innerHTML = '';
+        if (!res.places.length) box.appendChild(el('p', 'hint', 'Não achei. Tente só o nome da cidade.'));
+        res.places.forEach(function (p) {
+          var row = el('button', 'row');
+          row.appendChild(el('span', 'name', p.name));
+          if (p.region) row.appendChild(el('span', 'sub', p.region));
+          row.onclick = function () {
+            box.innerHTML = '';
+            $('place-query').value = '';
+            save({ weather: p });
+          };
+          box.appendChild(row);
+        });
+      }).catch(function (e) {
+        box.innerHTML = '';
+        fail(e.message);
+      });
+    }
+    $('place-search').onclick = searchPlaces;
+    $('place-query').onkeydown = function (e) { if (e.key === 'Enter') searchPlaces(); };
+    $('weather-off').onclick = function () { save({ weather: null }); };
+  }
+
   function render() {
+    renderWeather();
     var eff = effective();
     renderThemes(eff);
     renderWalls(eff);
@@ -623,6 +676,10 @@
       render();
       status('conectado', 'ok');
     });
+    source.addEventListener('weather', function (e) {
+      state.weather = JSON.parse(e.data);
+      renderWeather();
+    });
     source.addEventListener('photos', function (e) {
       state.photos = JSON.parse(e.data);
       if (state.catalog) render();
@@ -645,6 +702,7 @@
     initCreate();
     initUpdate();
     initPhotos();
+    initWeather();
     render();
     status('conectado', 'ok');
     listen();

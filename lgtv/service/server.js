@@ -19,6 +19,8 @@
 //   POST /api/photos/FILE  { fit: 'fill' | 'fit' }                   (code)
 //   DELETE /api/photos/FILE  remove one                              (code)
 //   GET  /media/album/FILE a photo of the album                      (code)
+//   GET  /api/weather      the weather by the clock (weather.js)     (code)
+//   GET  /api/places?q=…   places for the weather, by name           (code)
 //   GET  /api/update       installed version and update progress     (code)
 //   POST /api/update       update from GitHub (update.js)            (code)
 //
@@ -30,6 +32,7 @@ var url = require('url');
 var common = require('./common');
 var update = require('./update');
 var album = require('./album');
+var weather = require('./weather');
 
 var MAX_BODY = 64 * 1024;
 var PHONE_DIR = path.join(__dirname, 'phone');
@@ -127,6 +130,7 @@ function saveChange(req, res) {
     var next = common.merge(common.readSettings().settings, checked.settings);
     common.writeSettings(next);
     broadcast(next);
+    weather.use(next.weather);
     sendJson(res, 200, { settings: next });
   }));
 }
@@ -278,6 +282,7 @@ function events(req, res) {
   res.write('event: settings\ndata: ' + JSON.stringify(common.readSettings().settings) + '\n\n');
   res.write('event: update\ndata: ' + JSON.stringify(update.status()) + '\n\n');
   res.write('event: photos\ndata: ' + JSON.stringify(album.list()) + '\n\n');
+  res.write('event: weather\ndata: ' + JSON.stringify(weather.current()) + '\n\n');
   listeners.push(res);
   // A comment every 25 s keeps idle connections from being dropped.
   var ping = setInterval(function () { res.write(': ping\n\n'); }, 25000);
@@ -326,6 +331,14 @@ function handle(req, res) {
   }
   if (req.method === 'POST' && route === '/api/settings') { saveChange(req, res); return; }
   if (req.method === 'GET' && route === '/api/events') { events(req, res); return; }
+  if (req.method === 'GET' && route === '/api/weather') { sendJson(res, 200, { weather: weather.current() }); return; }
+  if (req.method === 'GET' && route === '/api/places') {
+    weather.search(parsed.query.q, guard(res, function (err, places) {
+      if (err) { sendJson(res, 502, { error: 'não consegui procurar: ' + err.message }); return; }
+      sendJson(res, 200, { places: places });
+    }));
+    return;
+  }
   if (route === '/api/update') {
     if (req.method === 'GET') { sendJson(res, 200, update.status()); return; }
     if (req.method === 'POST') {
@@ -377,6 +390,8 @@ if (require.main === module) {
   common.token(); // create the access code before anyone asks for the link
   update.recover();
   update.watch(function (s) { push('update', s); });
+  weather.watch(function (w) { push('weather', w); });
+  weather.use(common.readSettings().settings.weather);
   // A look at GitHub a little after start and then once a day, so the TV and
   // the phone can say a new version is there. Installing waits for OK.
   setTimeout(function () {

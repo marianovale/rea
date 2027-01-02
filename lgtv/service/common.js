@@ -231,6 +231,13 @@ function validate(input, themes) {
     else errors.push('tempo de descanso inválido');
   }
 
+  // The place for the weather by the clock (weather.js), or null for none.
+  if (input.weather !== undefined) {
+    var place = input.weather === null ? null : require('./weather').cleanPlace(input.weather);
+    if (input.weather === null || place) out.weather = place;
+    else errors.push('lugar do clima inválido');
+  }
+
   if (input.idlePhotos !== undefined) {
     if (typeof input.idlePhotos === 'boolean') out.idlePhotos = input.idlePhotos;
     else errors.push('fotos no descanso inválido');
@@ -252,6 +259,7 @@ function merge(current, change) {
   if (change.favorites !== undefined) next.favorites = change.favorites;
   if (change.idleSeconds !== undefined) next.idleSeconds = change.idleSeconds;
   if (change.idlePhotos !== undefined) next.idlePhotos = change.idlePhotos;
+  if (change.weather !== undefined) next.weather = change.weather;
   if (change.photoSeconds !== undefined) next.photoSeconds = change.photoSeconds;
   if (change.wallpaper) {
     next.wallpaper = next.wallpaper || {};

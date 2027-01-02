@@ -763,6 +763,9 @@
     source.addEventListener('settings', function (e) {
       try { applyRemote(JSON.parse(e.data)); } catch (err) { /* ignore a bad frame */ }
     });
+    source.addEventListener('weather', function (e) {
+      try { showWeather(JSON.parse(e.data)); } catch (err) { /* ignore a bad frame */ }
+    });
     source.addEventListener('photos', function (e) {
       try { setPhotos(JSON.parse(e.data)); } catch (err) { /* ignore a bad frame */ }
     });
@@ -899,6 +902,27 @@
     stopAlbum();
     armIdle();
     return wasIdle;
+  }
+
+  // ---- Weather ------------------------------------------------------------
+
+  // The place is chosen on the phone; the server (weather.js) fetches the
+  // forecast and pushes { place, temp, kind, text, day, max, min }. Nothing
+  // shows until there is a temperature; a failed refresh keeps the last one.
+  function showWeather(w) {
+    var box = document.getElementById('weather');
+    var ambient = document.getElementById('ambient-weather');
+    var ok = !!(w && typeof w.temp === 'number');
+    box.hidden = !ok;
+    ambient.hidden = !ok;
+    if (!ok) return;
+    var glyph = w.kind === 'clear' && w.day === false ? 'night' : (w.kind || 'cloud');
+    box.querySelector('.w-icon').innerHTML = Tiles.svg(glyph);
+    box.querySelector('.w-temp').textContent = w.temp + '°';
+    var range = typeof w.max === 'number' && typeof w.min === 'number' ? w.max + '° / ' + w.min + '°' : '';
+    box.querySelector('.w-range').textContent = range || w.text || '';
+    box.title = w.place + (w.text ? ': ' + w.text : '');
+    ambient.textContent = w.temp + '°' + (w.text ? ' · ' + w.text : '') + ' em ' + w.place;
   }
 
   // ---- Album --------------------------------------------------------------
