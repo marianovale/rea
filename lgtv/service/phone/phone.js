@@ -4,7 +4,8 @@
 (function () {
   var code = (location.hash.match(/t=([0-9a-f]+)/) || [])[1] || '';
   var IDLE = [[0, 'Desligado'], [15, '15 s'], [30, '30 s'], [60, '1 min'], [120, '2 min'], [300, '5 min']];
-  var state = { settings: {}, defaults: {}, catalog: null };
+  var PHOTO_SECONDS = [[10, '10 s'], [20, '20 s'], [60, '1 min'], [300, '5 min']];
+  var state = { settings: {}, defaults: {}, catalog: null, photos: [], weather: null };
 
   function $(id) { return document.getElementById(id); }
 
@@ -61,6 +62,9 @@
       theme: s.theme || d.theme,
       favorites: s.favorites || d.favorites || [],
       idleSeconds: s.idleSeconds !== undefined ? s.idleSeconds : d.idleSeconds,
+      idlePhotos: s.idlePhotos !== undefined ? s.idlePhotos : d.idlePhotos,
+      photoSeconds: s.photoSeconds !== undefined ? s.photoSeconds : d.photoSeconds,
+      fixClock: s.fixClock !== undefined ? s.fixClock : d.fixClock !== false,
       wallpaper: wallpaper
     };
   }
@@ -207,14 +211,16 @@
 
   function uploadFile(themeId, file, fit, onProgress) {
     var name = file.name.replace(/\.[^.]+$/, '');
-    return shrink(file).then(function (body) { return send(themeId, body, name, fit, onProgress); });
+    return shrink(file).then(function (body) {
+      return send('/api/themes/' + encodeURIComponent(themeId) + '/media?name=' + encodeURIComponent(name) +
+        '&fit=' + fit, body, onProgress);
+    });
   }
 
-  function send(themeId, body, name, fit, onProgress) {
+  function send(route, body, onProgress) {
     return new Promise(function (resolve, reject) {
       var xhr = new XMLHttpRequest();
-      xhr.open('PUT', '/api/themes/' + encodeURIComponent(themeId) + '/media?name=' + encodeURIComponent(name) +
-        '&fit=' + fit);
+      xhr.open('PUT', route);
       xhr.setRequestHeader('X-Token', code);
       xhr.upload.onprogress = function (e) { if (e.lengthComputable) onProgress(e.loaded / e.total); };
       xhr.onload = function () {
@@ -490,28 +496,247 @@
   }
 
   function renderIdle(eff) {
-    var box = $('idle');
+    chips($('idle'), IDLE, eff.idleSeconds, function (n) { save({ idleSeconds: n }); });
+  }
+
+  function chips(box, options, current, pick) {
     box.innerHTML = '';
-    IDLE.forEach(function (opt) {
-      var b = el('button', 'chip' + (opt[0] === eff.idleSeconds ? ' on' : ''), opt[1]);
-      b.onclick = function () { save({ idleSeconds: opt[0] }); };
+    options.forEach(function (opt) {
+      var b = el('button', 'chip' + (opt[0] === current ? ' on' : ''), opt[1]);
+      b.onclick = function () { pick(opt[0]); };
       box.appendChild(b);
     });
   }
 
+  // ---- The idle screen's album --------------------------------------------
+
+  function renderPhotos(eff) {
+    chips($('photo-on'), [[true, 'Ligado'], [false, 'Desligado']], eff.idlePhotos,
+      function (on) { save({ idlePhotos: on }); });
+    chips($('photo-seconds'), PHOTO_SECONDS, eff.photoSeconds,
+      function (n) { save({ photoSeconds: n }); });
+    var box = $('photos');
+    box.innerHTML = '';
+    state.photos.forEach(function (p) {
+      var tile = el('div', 'photo' + (p.fit === 'fit' ? ' fit' : ''));
+      tile.style.backgroundImage = 'url("/media/album/' + encodeURIComponent(p.file) + '?t=' + code + '")';
+      tile.title = p.name;
+      tile.appendChild(el('span', 'sub', FIT_LABEL[p.fit === 'fit' ? 'fit' : 'fill']));
+      tile.onclick = function () {
+        api('POST', '/api/photos/' + encodeURIComponent(p.file), { fit: p.fit === 'fit' ? 'fill' : 'fit' })
+          .then(function () { status('salvo na TV', 'ok'); })
+          .catch(function (err) { fail(err.message); });
+      };
+      var del = el('button', 'icon-btn', '✕');
+      del.title = 'Tirar esta foto da TV';
+      del.onclick = function (e) {
+        e.stopPropagation();
+        if (!confirm('Tirar esta foto da TV?')) return;
+        api('DELETE', '/api/photos/' + encodeURIComponent(p.file))
+          .then(function () { status('apagada', 'ok'); })
+          .catch(function (err) { fail(err.message); });
+      };
+      tile.appendChild(del);
+      box.appendChild(tile);
+    });
+  }
+
+  // Sends the chosen photos one at a time, shrunk like the theme photos.
+  function initPhotos() {
+    var input = $('photo-add');
+    var label = $('photo-add-label');
+    input.onchange = function () {
+      var files = Array.prototype.slice.call(input.files);
+      input.value = '';
+      var sent = 0;
+      var problems = [];
+      var chain = Promise.resolve();
+      files.forEach(function (file, i) {
+        chain = chain.then(function () {
+          var problem = checkFile(file);
+          if (!problem && !/^image\//.test(file.type)) problem = 'O álbum é só de fotos.';
+          if (problem) { problems.push(file.name + ': ' + problem); return null; }
+          var prefix = files.length > 1 ? 'Enviando ' + (i + 1) + ' de ' + files.length + '… ' : 'Enviando… ';
+          label.textContent = prefix;
+          return measure(file)
+            .then(function (size) { return shrink(file).then(function (body) { return { size: size, body: body }; }); })
+            .then(function (ready) {
+              return send('/api/photos?name=' + encodeURIComponent(file.name.replace(/\.[^.]+$/, '')) +
+                '&fit=' + suggestFit(ready.size), ready.body, function (p) {
+                label.textContent = prefix + Math.round(p * 100) + '%';
+              });
+            })
+            .then(function () { sent++; })
+            .catch(function (err) { problems.push(file.name + ': ' + err.message); });
+        });
+      });
+      chain.then(function () {
+        label.textContent = 'Adicionar fotos';
+        if (problems.length) fail(problems.join(' · '));
+        else status(sent === 1 ? 'foto enviada' : sent + ' fotos enviadas', 'ok');
+      });
+    };
+  }
+
+  // ---- The phone as remote and keyboard (ssap.js on the TV) ---------------
+
+  function renderRemote(r) {
+    var node = $('remote-status');
+    if (!r) return;
+    if (r.state === 'pairing' || r.state === 'failed') node.textContent = r.message;
+    else if (r.state === 'connecting') node.textContent = 'Conectando à TV…';
+    else if (r.paired) node.textContent = 'Pronto: os botões mandam na TV.';
+    else node.textContent = 'Na primeira vez, a TV pergunta se pode: aceite com o controle.';
+    node.className = 'hint' + (r.state === 'failed' ? ' bad-text' : '');
+  }
+
+  function remote(body) {
+    return api('POST', '/api/remote', body).catch(function (e) {
+      $('remote-status').textContent = e.message;
+    });
+  }
+
+  function initRemote() {
+    // Arrows and volume repeat while held, like the real remote.
+    Array.prototype.forEach.call(document.querySelectorAll('[data-button]'), function (b) {
+      var timer = null;
+      function stop() {
+        clearTimeout(timer);
+        clearInterval(timer);
+        timer = null;
+        b.classList.remove('down');
+      }
+      b.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        stop();
+        b.classList.add('down');
+        remote({ button: b.getAttribute('data-button') });
+        if (b.hasAttribute('data-repeat')) {
+          timer = setTimeout(function () {
+            timer = setInterval(function () { remote({ button: b.getAttribute('data-button') }); }, 160);
+          }, 450);
+        }
+      });
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (name) { b.addEventListener(name, stop); });
+      b.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    });
+    // What is typed here replaces the text of the field open on the TV.
+    var typing = null;
+    $('remote-text').addEventListener('input', function () {
+      clearTimeout(typing);
+      typing = setTimeout(function () { remote({ text: $('remote-text').value, replace: true }); }, 250);
+    });
+    $('remote-enter').onclick = function () {
+      clearTimeout(typing);
+      remote({ text: $('remote-text').value, replace: true }).then(function () {
+        return remote({ enter: true });
+      }).then(function () { $('remote-text').value = ''; });
+    };
+  }
+
+  // ---- Weather --------------------------------------------------------------
+
+  function renderWeather() {
+    var place = state.settings.weather;
+    var w = state.weather;
+    var text = 'Desligado: escolha a cidade.';
+    if (place) {
+      text = place.name + (place.region ? ' (' + place.region + ')' : '');
+      if (w && w.place === place.name && typeof w.temp === 'number') {
+        text += ': ' + w.temp + '°' + (w.text ? ', ' + w.text.toLowerCase() : '') +
+          (typeof w.max === 'number' ? ' · máx ' + w.max + '° mín ' + w.min + '°' : '');
+      } else if (w && w.error) {
+        text += ': não consegui buscar (' + w.error + ').';
+      } else {
+        text += ': buscando…';
+      }
+    }
+    $('weather-now').textContent = text;
+    $('weather-off').hidden = !place;
+  }
+
+  function initWeather() {
+    function searchPlaces() {
+      var q = $('place-query').value.trim();
+      var box = $('places');
+      box.innerHTML = '';
+      if (q.length < 2) return;
+      box.appendChild(el('p', 'hint', 'Procurando…'));
+      api('GET', '/api/places?q=' + encodeURIComponent(q)).then(function (res) {
+        box.innerHTML = '';
+        if (!res.places.length) box.appendChild(el('p', 'hint', 'Não achei. Tente só o nome da cidade.'));
+        res.places.forEach(function (p) {
+          var row = el('button', 'row');
+          row.appendChild(el('span', 'name', p.name));
+          if (p.region) row.appendChild(el('span', 'sub', p.region));
+          row.onclick = function () {
+            box.innerHTML = '';
+            $('place-query').value = '';
+            save({ weather: p });
+          };
+          box.appendChild(row);
+        });
+      }).catch(function (e) {
+        box.innerHTML = '';
+        fail(e.message);
+      });
+    }
+    $('place-search').onclick = searchPlaces;
+    $('place-query').onkeydown = function (e) { if (e.key === 'Enter') searchPlaces(); };
+    $('weather-off').onclick = function () { save({ weather: null }); };
+  }
+
+  // ---- The UniTV box -----------------------------------------------------
+
+  function renderBox() {
+    var box = state.settings.box || null;
+    var inputs = state.catalog.inputs.map(function (p) { return [p.id, p.title]; });
+    chips($('box-inputs'), inputs.concat([[null, 'Nenhuma']]), box ? box.input : null, function (id) {
+      save({ box: id ? { input: id, link: box && box.link } : null });
+    });
+    if (document.activeElement !== $('box-link')) $('box-link').value = (box && box.link) || '';
+    $('box-open').hidden = !(box && box.link);
+    if (box && box.link) $('box-open').href = box.link;
+  }
+
+  function initBox() {
+    $('box-save').onclick = function () {
+      var box = state.settings.box;
+      if (!box) { fail('Escolha primeiro a entrada do box.'); return; }
+      save({ box: { input: box.input, link: $('box-link').value.trim() || undefined } });
+    };
+  }
+
+  // ---- The LG clock fix (clock.js on the TV) ------------------------------
+
+  function renderClock(eff) {
+    chips($('clock-fix'), [[true, 'Corrigir'], [false, 'Como a LG deixou']], eff.fixClock,
+      function (on) { save({ fixClock: on }); });
+    var c = state.clock;
+    $('clock-status').textContent = c && c.message ? c.message : '';
+    $('clock-status').className = 'hint' + (c && c.state === 'failed' ? ' bad-text' : '');
+  }
+
   function render() {
+    renderWeather();
+    renderBox();
     var eff = effective();
     renderThemes(eff);
     renderWalls(eff);
     renderFavorites(eff);
     renderIdle(eff);
+    renderPhotos(eff);
+    renderClock(eff);
   }
 
   var UPDATE_BUSY = { checking: true, downloading: true, installing: true, restarting: true };
 
   function renderUpdate(u) {
     var installed = u.installed ? 'Versão instalada: ' + u.installed + '.' : '';
-    $('update-status').textContent = u.message ? u.message + (u.state === 'failed' ? ' ' + installed : '') : installed;
+    var text = u.message ? u.message + (u.state === 'failed' ? ' ' + installed : '') : installed;
+    // The TV's daily look found a newer version.
+    if (u.available && !UPDATE_BUSY[u.state]) text = 'Versão nova no GitHub: ' + u.available + '. ' + installed;
+    $('update-status').textContent = text;
     $('update').disabled = !!UPDATE_BUSY[u.state];
   }
 
@@ -541,6 +766,19 @@
       render();
       status('conectado', 'ok');
     });
+    source.addEventListener('remote', function (e) { renderRemote(JSON.parse(e.data)); });
+    source.addEventListener('clock', function (e) {
+      state.clock = JSON.parse(e.data);
+      if (state.settings) renderClock(effective());
+    });
+    source.addEventListener('weather', function (e) {
+      state.weather = JSON.parse(e.data);
+      renderWeather();
+    });
+    source.addEventListener('photos', function (e) {
+      state.photos = JSON.parse(e.data);
+      if (state.catalog) render();
+    });
     // Progress of an update; after one, the restarted server says how it went.
     source.addEventListener('update', function (e) { renderUpdate(JSON.parse(e.data)); });
     source.onerror = function () { status('reconectando…'); };
@@ -558,6 +796,10 @@
     $('main').hidden = false;
     initCreate();
     initUpdate();
+    initPhotos();
+    initWeather();
+    initBox();
+    initRemote();
     render();
     status('conectado', 'ok');
     listen();

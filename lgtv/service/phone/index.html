@@ -19,6 +19,34 @@
 
   <main id="main" hidden>
     <section>
+      <h2>Controle</h2>
+      <p id="remote-status" class="hint">Na primeira vez, a TV pergunta se pode: aceite com o controle.</p>
+      <div class="pad">
+        <span></span><button class="key" data-button="UP" data-repeat aria-label="Cima">▲</button><span></span>
+        <button class="key" data-button="LEFT" data-repeat aria-label="Esquerda">◀</button>
+        <button class="key ok" data-button="ENTER">OK</button>
+        <button class="key" data-button="RIGHT" data-repeat aria-label="Direita">▶</button>
+        <span></span><button class="key" data-button="DOWN" data-repeat aria-label="Baixo">▼</button><span></span>
+      </div>
+      <div class="keys">
+        <button class="key" data-button="BACK">Voltar</button>
+        <button class="key" data-button="HOME">Início</button>
+        <button class="key" data-button="EXIT">Sair</button>
+        <button class="key" data-button="VOLUMEDOWN" data-repeat aria-label="Volume menos">Vol −</button>
+        <button class="key" data-button="MUTE">Mudo</button>
+        <button class="key" data-button="VOLUMEUP" data-repeat aria-label="Volume mais">Vol +</button>
+        <button class="key" data-button="REWIND" data-repeat aria-label="Voltar o vídeo">⏪︎</button>
+        <button class="key" data-button="PLAY" aria-label="Tocar">▶︎</button>
+        <button class="key" data-button="PAUSE" aria-label="Pausar">❚❚</button>
+      </div>
+      <p class="label">Digitar na TV <span class="sub">(com um campo de texto aberto na tela)</span></p>
+      <div class="search-row">
+        <input id="remote-text" class="field" type="text" placeholder="O que digitar" maxlength="500" autocomplete="off" autocapitalize="off" autocorrect="off">
+        <button id="remote-enter" class="secondary" type="button">Enviar ↵</button>
+      </div>
+    </section>
+
+    <section>
       <h2>Tema</h2>
       <div id="themes" class="chips"></div>
     </section>
@@ -62,6 +90,47 @@
       <h2>Descanso</h2>
       <p class="hint">Depois de quanto tempo sem usar o controle a TV mostra só o wallpaper e a hora.</p>
       <div id="idle" class="chips"></div>
+      <h3>Fotos no descanso</h3>
+      <p class="hint">As fotos daqui passam uma depois da outra no descanso, como um porta-retratos, com a hora por cima. Sem fotos, fica o wallpaper. Toque numa foto para trocar entre preencher a tela e mostrar inteira.</p>
+      <div id="photo-on" class="chips"></div>
+      <p class="label">Cada foto fica</p>
+      <div id="photo-seconds" class="chips"></div>
+      <div id="photos" class="photos"></div>
+      <label class="file-btn">
+        <span id="photo-add-label">Adicionar fotos</span>
+        <input id="photo-add" type="file" accept="image/jpeg,image/png,image/gif" multiple>
+      </label>
+    </section>
+
+    <section>
+      <h2>Box UniTV</h2>
+      <p class="hint">Em qual entrada o box está ligado. Na TV ela vira o bloco UniTV (favorite para ficar na home) e, com o bloco selecionado, aparece o QR code do controle do box. O link é o que o app Controle UniTV mostra no box.</p>
+      <div id="box-inputs" class="chips"></div>
+      <p class="label">Link do controle do box</p>
+      <div class="search-row">
+        <input id="box-link" class="field" type="url" placeholder="http://192.168.0.50:8787/#t=…" maxlength="300" autocomplete="off">
+        <button id="box-save" class="secondary" type="button">Salvar</button>
+      </div>
+      <a id="box-open" class="secondary" target="_blank" hidden>Abrir o controle do box</a>
+    </section>
+
+    <section>
+      <h2>Clima</h2>
+      <p class="hint">Temperatura e máxima/mínima do dia ao lado do relógio, e no descanso. Vem do Open-Meteo, a cada 30 minutos.</p>
+      <p id="weather-now" class="label"></p>
+      <div class="search-row">
+        <input id="place-query" class="field" type="search" placeholder="Sua cidade" maxlength="80" autocomplete="off">
+        <button id="place-search" class="secondary" type="button">Procurar</button>
+      </div>
+      <div id="places" class="list"></div>
+      <button id="weather-off" class="secondary" type="button" hidden>Tirar o clima da TV</button>
+    </section>
+
+    <section>
+      <h2>Relógio da LG</h2>
+      <p class="hint">A TV ainda segue o horário de verão que o Brasil acabou em 2019 e adianta uma hora de novembro a fevereiro, nos menus e apps da LG. A correção troca o fuso da TV por um da própria lista dela com o mesmo horário e sem horário de verão (São Paulo → Belém).</p>
+      <div id="clock-fix" class="chips"></div>
+      <p id="clock-status" class="hint"></p>
     </section>
 
     <section>

@@ -472,9 +472,10 @@
     }
   }
 
-  // Animations and video stop while the app is in the background.
-  function onVisibility(effects) {
-    if (document.hidden) {
+  // Animations and video stop while the backdrop is out of sight: the app in
+  // the background, or the album's photos over it.
+  function setShown(shown, effects) {
+    if (!shown) {
       suspendVideo();
       stopParticles();
       return;
@@ -492,6 +493,6 @@
     themeImage: themeImage,
     apply: apply,
     loadFonts: loadFonts,
-    onVisibility: onVisibility
+    setShown: setShown
   };
 })(this);

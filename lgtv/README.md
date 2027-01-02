@@ -133,9 +133,15 @@ rodar o `install.sh`.
 
 ## 3.1 Configurar pelo celular
 
-Com o `--autostart`, a TV também roda uma página para o celular. Nela você
-troca o **tema**, o **vídeo de cada tema**, os **favoritos** (e a ordem deles) e
-o tempo do **descanso**, sem computador e sem reinstalar. A TV muda na hora, e
+Com o `--autostart`, a TV também roda uma página para o celular. Ela serve de
+**controle remoto e teclado** (veja abaixo). Sem computador e sem reinstalar,
+nela você também troca:
+
+- o **tema** e o **vídeo de cada tema**;
+- os **favoritos** e a ordem deles;
+- o **descanso**: o tempo e as **fotos**;
+- o **clima**;
+- o **box UniTV**. A TV muda na hora, e
 o que você muda pelo controle aparece no celular também.
 
 O link aparece:
@@ -149,6 +155,38 @@ Ele tem a forma `http://IP-DA-TV:8787/#t=CÓDIGO`. Abra no celular (no mesmo
 Wi-Fi) e use **Adicionar à tela inicial** para virar um app. O código é o que
 impede outra pessoa na rede de mexer na sua TV: só quem tem o link entra.
 
+### Controle e teclado
+
+A primeira seção da página é um controle:
+
+- as setas e o **OK**, **Voltar**, **Início**, **Sair**;
+- o volume e o **Mudo**;
+- voltar, tocar e pausar.
+
+As setas e o volume repetem enquanto você segura. Em **Digitar na TV**, o que
+você escreve vai para o campo de texto aberto na tela da TV (a busca do
+YouTube, uma senha de Wi-Fi…). **Enviar ↵** confirma.
+
+Na primeira vez que você usa, a TV pergunta se pode deixar um app controlá-la.
+Aceite com o controle da LG; das próximas vezes ela não pergunta mais. Se
+aparecer o aviso de **LG Connect Apps**, ligue essa opção nas configurações de
+rede da TV.
+
+### Relógio da LG
+
+A TV (webOS 4) ainda aplica o horário de verão que o Brasil acabou em 2019: de
+novembro a fevereiro, os menus, o guia e os apps da LG mostram uma hora a mais.
+A Minha TV corrige isso sozinha, e a seção **Relógio da LG** da página do
+celular mostra o resultado:
+
+- ela troca o fuso da TV por um da própria lista da LG com o mesmo horário e
+  sem horário de verão: **São Paulo → Belém** (UTC−3); Campo Grande e Cuiabá →
+  Manaus (UTC−4). No menu da LG o fuso passa a aparecer como Belém;
+- confere de novo a cada hora, caso o menu ou a transmissão ponham o fuso de
+  volta;
+- **Como a LG deixou** desfaz: o fuso volta para o que estava antes (ele fica
+  guardado em `/var/lib/webosbrew/minha-tv/clock.json`).
+
 ### Atualizar sem computador
 
 Dá para atualizar de dois lugares:
@@ -156,6 +194,16 @@ Dá para atualizar de dois lugares:
 - **Na TV**, pelo controle: na aba **Temas**, o último bloco é **Atualizar**.
   Ele mostra a versão instalada; OK procura a versão nova e instala.
 - **No celular**: no fim da página, **Atualizar a Minha TV**.
+
+**Aviso de versão nova**: dois minutos depois de ligar, e depois uma vez por
+dia, a TV confere o GitHub sem instalar nada. Quando há versão nova:
+
+- a aba **Temas** e o bloco **Atualizar** ganham uma bolinha;
+- o bloco mostra "Nova versão: X";
+- um aviso aparece na tela;
+- a página do celular diz a versão que está esperando.
+
+Instalar continua sendo com OK ou com o botão do celular.
 
 Os dois fazem a mesma coisa: baixam a versão mais nova do GitHub e instalam
 na TV. A Minha TV fecha, volta com root e abre de novo. Cada passo aparece na
@@ -176,6 +224,44 @@ se o tamanho e o SHA-256 do arquivo baixado baterem com o `version.json`.
 - O que vale é o `config.js` do GitHub: uma mudança feita só no `config.js`
   do Mac se perde na atualização pelo celular. As escolhas feitas na TV e no
   celular ficam salvas à parte e não mudam.
+
+### Fotos no descanso
+
+Na seção **Descanso** da página do celular, **Adicionar fotos** manda uma ou
+várias fotos do iPhone para a TV. Elas são reduzidas no celular, como as dos
+temas. No descanso, as fotos passam uma depois da outra, em ordem embaralhada
+e com a hora por cima, como um porta-retratos:
+
+- **Ligado/Desligado** liga ou desliga as fotos; sem fotos, fica o wallpaper.
+- **Cada foto fica** 10 s, 20 s, 1 min ou 5 min.
+- Tocar numa foto troca entre **Preencher** e **Inteira** (com preto em volta);
+  foto em pé já vai como inteira.
+- O ✕ tira a foto da TV.
+
+Enquanto as fotos estão na tela, o vídeo de fundo para, e volta quando a TV
+acorda. As fotos ficam em `/var/lib/webosbrew/minha-tv/album/` (até 300) e
+continuam depois das atualizações.
+
+### Clima
+
+Na seção **Clima**, procure a cidade e toque nela. O estado e o país aparecem
+para diferenciar cidades com o mesmo nome. A TV mostra, ao lado do relógio, um
+ícone, a temperatura e a máxima/mínima do dia; no descanso, uma linha embaixo
+da data. Os dados vêm do [Open-Meteo](https://open-meteo.com) (gratuito, sem
+conta), buscados pela TV a cada 30 minutos. **Tirar o clima da TV** desliga.
+
+### Box UniTV
+
+Na seção **Box UniTV**, escolha em qual entrada o box está ligado e cole o link
+que o app **Controle UniTV** mostra no box (`http://IP-DO-BOX:8787/#t=…`, veja
+[`unitv/`](../unitv/README.md)). Na TV:
+
+- essa entrada vira o bloco **UniTV**, com o ícone do box, na aba **Entradas**;
+  segure OK nele para favoritar e ele fica na home;
+- com o bloco selecionado, o canto do QR code mostra o **controle do box**:
+  aponte a câmera e o celular abre o controle do box.
+
+Na página do celular, **Abrir o controle do box** abre o mesmo link.
 
 ### Criar temas pelo celular
 
@@ -413,6 +499,30 @@ encaminhado, para trazer isso para a Minha TV sem mexer na tela original.
   o servidor usa junto com as do sistema da TV. Depois o servidor roda o `elevate-service`, põe o `autostart.sh` novo
   (que vem no pacote) no lugar do antigo e reinicia o script de boot como o
   `install.sh --autostart`, que sobe o servidor novo e abre a Minha TV.
+- O aviso de versão nova é o mesmo `update.js` lendo só o `version.json`
+  (`update.check()`), dois minutos depois de o servidor subir e a cada 24 h.
+  Os downloads HTTPS (GitHub e clima) passam por `service/net.js`, que usa as
+  raízes de `certs.pem`.
+- O álbum do descanso é `service/album.js` (fotos conferidas pelo conteúdo,
+  só imagens). A tela carrega cada foto antes de mostrá-la e pula a que
+  falhar.
+- O clima é `service/weather.js`: procura a cidade (geocoding do Open-Meteo),
+  busca a previsão e passa adiante só o que a TV mostra (temperatura, tipo de
+  tempo pelo código WMO, máxima e mínima). Se uma busca falhar, a TV continua
+  mostrando a última.
+- O relógio da LG é `service/clock.js`. Ele lê e troca a preferência
+  `timeZone` do serviço de sistema (`com.palm.systemservice`), que é a dona do
+  `/etc/localtime`, com a entrada da própria lista da TV
+  (`/usr/palm/ext-timezones.json`), e confere com `getSystemTime` que a TV
+  passou a usar o novo fuso.
+- O controle pelo celular é `service/ssap.js`. Ele fala com a API que o webOS
+  abre para apps de controle remoto (a mesma do app da LG para celular): uma
+  WebSocket na porta 3000 da própria TV. Na primeira conexão ele se apresenta
+  com o manifesto de [`lgtv2`](https://github.com/hobbyquaker/lgtv2) (licença
+  MIT, em `service/ssap-pairing.json`), a TV pede a sua permissão e devolve
+  uma chave, que fica em `/var/lib/webosbrew/minha-tv/ssap-key`. Os botões vão
+  pelo canal de botões (`getPointerInputSocket`) e o texto pelo teclado da TV
+  (`com.webos.service.ime`).
 - O pacote `.ipk` é montado por [`build.mjs`](build.mjs) sem dependências
   (nem o SDK da LG), com o mesmo formato do `ares-package`. Os ícones são
   gerados pelo próprio script.

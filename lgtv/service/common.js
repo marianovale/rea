@@ -130,6 +130,9 @@ function defaults(app) {
     theme: c.theme,
     favorites: c.favorites || [],
     idleSeconds: c.idleSeconds === undefined ? 30 : c.idleSeconds,
+    idlePhotos: c.idlePhotos !== false,
+    photoSeconds: c.photoSeconds || 20,
+    fixClock: c.fixClock !== false,
     wallpaper: c.background || {}
   };
 }
@@ -229,7 +232,52 @@ function validate(input, themes) {
     else errors.push('tempo de descanso inválido');
   }
 
+  // The place for the weather by the clock (weather.js), or null for none.
+  if (input.weather !== undefined) {
+    var place = input.weather === null ? null : require('./weather').cleanPlace(input.weather);
+    if (input.weather === null || place) out.weather = place;
+    else errors.push('lugar do clima inválido');
+  }
+
+  // Which input is the UniTV box, and the link of its phone remote.
+  if (input.box !== undefined) {
+    var box = input.box === null ? null : cleanBox(input.box);
+    if (input.box === null || box) out.box = box;
+    else errors.push('box inválido (entrada ou link do controle)');
+  }
+
+  if (input.idlePhotos !== undefined) {
+    if (typeof input.idlePhotos === 'boolean') out.idlePhotos = input.idlePhotos;
+    else errors.push('fotos no descanso inválido');
+  }
+
+  if (input.fixClock !== undefined) {
+    if (typeof input.fixClock === 'boolean') out.fixClock = input.fixClock;
+    else errors.push('correção do relógio inválida');
+  }
+
+  if (input.photoSeconds !== undefined) {
+    var p = input.photoSeconds;
+    if (typeof p === 'number' && p % 1 === 0 && p >= 5 && p <= 3600) out.photoSeconds = p;
+    else errors.push('tempo de cada foto inválido');
+  }
+
   return { settings: out, errors: errors };
+}
+
+// { input, link? }: an input's app id, and the box remote's http(s) link
+// as the box shows it (http://IP:8787/#t=CODE), kept as given.
+function cleanBox(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (typeof value.input !== 'string' || !ID.test(value.input)) return null;
+  var out = { input: value.input };
+  if (value.link !== undefined && value.link !== null && value.link !== '') {
+    if (typeof value.link !== 'string' || value.link.length > 300) return null;
+    var parsed = require('url').parse(value.link);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) return null;
+    out.link = value.link;
+  }
+  return out;
 }
 
 // Applies a validated change. A wallpaper set to null goes back to default.
@@ -238,6 +286,11 @@ function merge(current, change) {
   if (change.theme !== undefined) next.theme = change.theme;
   if (change.favorites !== undefined) next.favorites = change.favorites;
   if (change.idleSeconds !== undefined) next.idleSeconds = change.idleSeconds;
+  if (change.idlePhotos !== undefined) next.idlePhotos = change.idlePhotos;
+  if (change.weather !== undefined) next.weather = change.weather;
+  if (change.box !== undefined) next.box = change.box;
+  if (change.photoSeconds !== undefined) next.photoSeconds = change.photoSeconds;
+  if (change.fixClock !== undefined) next.fixClock = change.fixClock;
   if (change.wallpaper) {
     next.wallpaper = next.wallpaper || {};
     var keys = Object.keys(change.wallpaper);
@@ -522,6 +575,8 @@ module.exports = {
   rmrf: rmrf,
   luna: luna,
   listCustom: listCustom,
+  cleanName: cleanName,
+  cleanFit: cleanFit,
   setFit: setFit,
   createCustom: createCustom,
   deleteCustom: deleteCustom,

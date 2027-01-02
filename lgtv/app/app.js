@@ -21,6 +21,7 @@
   var state = {
     points: [],          // launch points from the TV, in TV order
     inputs: null,        // TV inputs (Tiles.inputPoints); null until listed or unavailable
+    box: null,           // { input, link } from the phone: which input is the UniTV box
     loadError: null,     // text when the list could not be read
     limited: false,      // showing CONFIG.knownApps because the TV refused the list
     listed: false,       // whether the TV answered the first list request
@@ -136,12 +137,19 @@
     system('listInputs', {}, function (r) {
       var hidden = CONFIG.hidden || [];
       state.inputs = r.returnValue
-        ? Tiles.inputPoints(r.devices).filter(function (p) { return hidden.indexOf(p.id) < 0; })
+        ? Tiles.inputPoints(r.devices).filter(function (p) { return hidden.indexOf(p.id) < 0; }).map(boxed)
         : null;
       // Favorites can be inputs too.
       if (state.tab === 'entradas' || state.tab === 'favoritos') renderRow();
       renderHero();
     });
+  }
+
+  // The input the phone marked as the UniTV box gets its name and icon; its
+  // tile shows the QR code of the box's own phone remote (unitv/box).
+  function boxed(point) {
+    if (!state.box || point.id !== state.box.input) return point;
+    return { id: point.id, title: 'UniTV', glyph: 'box', live: point.live, input: point.title };
   }
 
   function checkRoot() {
@@ -279,6 +287,7 @@
       tab.appendChild(el('span', 'bar'));
       nav.appendChild(tab);
     }
+    markUpdate();
   }
 
   // Minimal tile: a line icon for the kind of app and its name.
@@ -349,15 +358,27 @@
   function updateLine(u) {
     if (!u) return 'Versão nova do GitHub';
     var latest = u.latest || '';
+    // The server's daily look found a newer version.
+    var fresh = u.available ? 'Nova versão: ' + u.available : null;
     switch (u.state) {
       case 'checking': return 'Procurando…';
       case 'downloading': return 'Baixando ' + latest + '…';
       case 'installing': return 'Instalando ' + latest + '…';
       case 'restarting': return 'Reiniciando…';
-      case 'current': return 'Já é a mais nova (' + u.installed + ')';
-      case 'updated': return 'Atualizada: ' + u.installed;
+      case 'current': return fresh || 'Já é a mais nova (' + u.installed + ')';
+      case 'updated': return fresh || 'Atualizada: ' + u.installed;
       case 'failed': return 'Não deu certo';
-      default: return u.installed ? 'Versão ' + u.installed : 'Versão nova do GitHub';
+      default: return fresh || (u.installed ? 'Versão ' + u.installed : 'Versão nova do GitHub');
+    }
+  }
+
+  // A dot on the Temas tab and on the tile while a newer version waits.
+  function markUpdate() {
+    var u = state.update;
+    var on = !!(u && u.available && !UPDATE_BUSY[u.state]);
+    var nodes = [tabNode('temas'), document.querySelector('[data-key="update:run"]')];
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i]) nodes[i].classList.toggle('has-update', on);
     }
   }
 
@@ -398,7 +419,12 @@
     state.update = u;
     var sub = document.querySelector('[data-key="update:run"] .sub');
     if (sub) sub.textContent = updateLine(u);
-    if (before && before.state !== u.state && u.message) toast(u.message, u.state === 'failed' ? 9000 : 4000);
+    markUpdate();
+    if (before && before.state !== u.state && u.message) {
+      toast(u.message, u.state === 'failed' ? 9000 : 4000);
+    } else if (before && u.available && u.available !== before.available && !UPDATE_BUSY[u.state]) {
+      toast('Versão nova ' + u.available + ': em Temas, Atualizar', 6000);
+    }
   }
 
   function renderRow() {
@@ -406,12 +432,13 @@
     var message = document.getElementById('row-message');
     track.innerHTML = '';
     message.hidden = true;
-    showPhoneQr(state.tab === 'temas' || state.tab === 'wallpaper');
+    showQr();
 
     if (state.tab === 'temas') {
       var themes = Themes.list();
       for (var t = 0; t < themes.length; t++) track.appendChild(themeTile(themes[t]));
       if (sync.base) track.appendChild(updateTile());
+      markUpdate();
       setHint(phoneHint('OK aplica o tema'));
     } else if (state.tab === 'wallpaper') {
       var theme = state.theme;
@@ -520,6 +547,7 @@
       }
     }
     if (node.className.indexOf('tile') >= 0) keepInRow(node);
+    showQr();
   }
 
   // Slides the row so the focused tile is fully visible.
@@ -744,6 +772,12 @@
     source.addEventListener('settings', function (e) {
       try { applyRemote(JSON.parse(e.data)); } catch (err) { /* ignore a bad frame */ }
     });
+    source.addEventListener('weather', function (e) {
+      try { showWeather(JSON.parse(e.data)); } catch (err) { /* ignore a bad frame */ }
+    });
+    source.addEventListener('photos', function (e) {
+      try { setPhotos(JSON.parse(e.data)); } catch (err) { /* ignore a bad frame */ }
+    });
     source.addEventListener('update', function (e) {
       try { onUpdate(JSON.parse(e.data)); } catch (err) { /* ignore a bad frame */ }
     });
@@ -762,6 +796,16 @@
     if (s.idleSeconds !== undefined && s.idleSeconds !== idleSecondsSetting()) {
       CONFIG.idleSeconds = s.idleSeconds;
       armIdle();
+    }
+    if (s.photoSeconds !== undefined) CONFIG.photoSeconds = s.photoSeconds;
+    if (s.box !== undefined && JSON.stringify(s.box) !== JSON.stringify(state.box)) {
+      state.box = s.box;
+      refreshInputs();
+      showQr();
+    }
+    if (s.idlePhotos !== undefined && s.idlePhotos !== (CONFIG.idlePhotos !== false)) {
+      CONFIG.idlePhotos = s.idlePhotos;
+      albumChanged();
     }
     var wallChanged = s.wallpaper && JSON.stringify(s.wallpaper) !== JSON.stringify(state.wallpaper);
     if (wallChanged) {
@@ -786,18 +830,28 @@
     return sync.url ? 'Pelo celular: ' + sync.url : text;
   }
 
-  // The same link as a QR code, so the phone's camera opens it. Drawn once
-  // per link; hidden until the server has given one.
+  // A link as a QR code, so the phone's camera opens it: the box's remote
+  // while the UniTV tile has focus, the phone page on the Temas and Papel de
+  // parede tabs. Drawn once per link; hidden until there is a link.
   var qrLink = null;
 
-  function showPhoneQr(visible) {
+  function showQr() {
+    var link = null;
+    var text = 'Aponte a câmera<br>do celular';
+    if (state.box && state.box.link && state.focusKey === 'app:' + state.box.input) {
+      link = state.box.link;
+      text = 'Controle do box<br>pelo celular';
+    } else if (state.tab === 'temas' || state.tab === 'wallpaper') {
+      link = sync.url;
+    }
     var box = document.getElementById('phone-qr');
-    var on = !!(visible && sync.url && window.QR);
-    if (on && qrLink !== sync.url) {
+    var on = !!(link && window.QR);
+    if (on && qrLink !== link) {
       // About 240 px whatever the link's length, in whole pixels per module.
-      var modules = QR.encode(sync.url).size + 8;
-      box.querySelector('.qr-code').innerHTML = QR.svg(sync.url, Math.max(3, Math.floor(240 / modules)));
-      qrLink = sync.url;
+      var modules = QR.encode(link).size + 8;
+      box.querySelector('.qr-code').innerHTML = QR.svg(link, Math.max(3, Math.floor(240 / modules)));
+      box.querySelector('.qr-text').innerHTML = text; // fixed markup above
+      qrLink = link;
     }
     box.hidden = !on;
   }
@@ -857,17 +911,144 @@
 
   function armIdle() {
     clearTimeout(idleTimer);
-    if (idleMs() && !document.hidden) {
-      idleTimer = setTimeout(function () { document.body.classList.add('idle'); }, idleMs());
-    }
+    if (idleMs() && !document.hidden) idleTimer = setTimeout(enterIdle, idleMs());
+  }
+
+  function enterIdle() {
+    document.body.classList.add('idle');
+    startAlbum();
   }
 
   // Returns true when this input only woke the screen.
   function wake() {
     var wasIdle = isIdle();
     document.body.classList.remove('idle');
+    stopAlbum();
     armIdle();
     return wasIdle;
+  }
+
+  // ---- Weather ------------------------------------------------------------
+
+  // The place is chosen on the phone; the server (weather.js) fetches the
+  // forecast and pushes { place, temp, kind, text, day, max, min }. Nothing
+  // shows until there is a temperature; a failed refresh keeps the last one.
+  function showWeather(w) {
+    var box = document.getElementById('weather');
+    var ambient = document.getElementById('ambient-weather');
+    var ok = !!(w && typeof w.temp === 'number');
+    box.hidden = !ok;
+    ambient.hidden = !ok;
+    if (!ok) return;
+    var glyph = w.kind === 'clear' && w.day === false ? 'night' : (w.kind || 'cloud');
+    box.querySelector('.w-icon').innerHTML = Tiles.svg(glyph);
+    box.querySelector('.w-temp').textContent = w.temp + '°';
+    var range = typeof w.max === 'number' && typeof w.min === 'number' ? w.max + '° / ' + w.min + '°' : '';
+    box.querySelector('.w-range').textContent = range || w.text || '';
+    box.title = w.place + (w.text ? ': ' + w.text : '');
+    ambient.textContent = w.temp + '°' + (w.text ? ' · ' + w.text : '') + ' em ' + w.place;
+  }
+
+  // ---- Album --------------------------------------------------------------
+
+  // Photos sent from the phone (album.js on the server) pass one after
+  // another on the idle screen, in a shuffled order, with the time over
+  // them. With no photos, or without the server, the wallpaper stays. The
+  // backdrop's video and particles stop while photos cover them.
+  var album = { photos: [], order: [], at: 0, timer: null, showing: false, shown: false, front: 0, run: 0 };
+
+  function albumOn() {
+    return !!sync.base && CONFIG.idlePhotos !== false && album.photos.length > 0;
+  }
+
+  function photoUrl(p) {
+    return sync.base + '/media/album/' + encodeURIComponent(p.file) + '?t=' + sync.token;
+  }
+
+  function shuffled(list) {
+    var out = list.slice();
+    for (var i = out.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var t = out[i];
+      out[i] = out[j];
+      out[j] = t;
+    }
+    return out;
+  }
+
+  // Loads the next photo and crossfades to it once it is decoded, so a slow
+  // file never shows half drawn. A photo that fails is skipped.
+  function nextPhoto() {
+    if (!album.showing) return;
+    if (album.at >= album.order.length) {
+      album.order = shuffled(album.photos);
+      album.at = 0;
+    }
+    var photo = album.order[album.at++];
+    var run = album.run;
+    var img = new Image();
+    img.onload = function () {
+      if (run !== album.run) return;
+      placePhoto(photo, img.src);
+      album.timer = setTimeout(nextPhoto, (CONFIG.photoSeconds || 20) * 1000);
+    };
+    img.onerror = function () {
+      if (run === album.run) album.timer = setTimeout(nextPhoto, 1000);
+    };
+    img.src = photoUrl(photo);
+  }
+
+  function placePhoto(photo, src) {
+    var nodes = document.querySelectorAll('#album .photo');
+    var next = nodes[1 - album.front];
+    next.style.backgroundImage = 'url("' + src + '")';
+    next.classList.toggle('fit', photo.fit === 'fit');
+    next.classList.add('on');
+    nodes[album.front].classList.remove('on');
+    album.front = 1 - album.front;
+    if (!album.shown) {
+      album.shown = true;
+      document.body.classList.add('photos');
+      backdropShown();
+    }
+  }
+
+  function startAlbum() {
+    if (album.showing || !albumOn()) return;
+    album.showing = true;
+    album.run++;
+    nextPhoto();
+  }
+
+  function stopAlbum() {
+    if (!album.showing) return;
+    album.showing = false;
+    album.run++;
+    clearTimeout(album.timer);
+    document.body.classList.remove('photos');
+    if (album.shown) {
+      album.shown = false;
+      backdropShown();
+    }
+    var nodes = document.querySelectorAll('#album .photo');
+    for (var i = 0; i < nodes.length; i++) nodes[i].classList.remove('on');
+  }
+
+  function backdropShown() {
+    Themes.setShown(!document.hidden && !album.shown, CONFIG.effects !== false);
+  }
+
+  // The album or its setting changed: follow it, also in the middle of idle.
+  function albumChanged() {
+    album.order = [];
+    album.at = 0;
+    if (!albumOn()) stopAlbum();
+    else if (isIdle()) startAlbum();
+  }
+
+  function setPhotos(list) {
+    album.photos = list || [];
+    albumChanged();
   }
 
   // ---- Keys ---------------------------------------------------------------
@@ -973,7 +1154,8 @@
       refresh();
     });
     document.addEventListener('visibilitychange', function () {
-      Themes.onVisibility(CONFIG.effects !== false);
+      if (document.hidden) stopAlbum();
+      backdropShown();
       if (document.hidden) {
         clearTimeout(idleTimer);
       } else {

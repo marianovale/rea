@@ -14,6 +14,16 @@
 //   POST /api/themes/ID/media/FILE     { fit: 'fill' | 'fit' }       (code)
 //   DELETE /api/themes/ID/media/FILE   remove one                    (code)
 //   GET  /media/ID/FILE    an upload, with byte ranges for video     (code)
+//   GET  /api/photos       the idle screen's album (album.js)        (code)
+//   PUT  /api/photos?name=…&fit=fill|fit  add a photo                (code)
+//   POST /api/photos/FILE  { fit: 'fill' | 'fit' }                   (code)
+//   DELETE /api/photos/FILE  remove one                              (code)
+//   GET  /media/album/FILE a photo of the album                      (code)
+//   GET  /api/weather      the weather by the clock (weather.js)     (code)
+//   GET  /api/places?q=…   places for the weather, by name           (code)
+//   GET  /api/remote       the phone remote's connection (ssap.js)   (code)
+//   POST /api/remote       { button } | { text, replace } | { erase } | { enter }  (code)
+//   GET  /api/clock        the LG clock fix's state (clock.js)       (code)
 //   GET  /api/update       installed version and update progress     (code)
 //   POST /api/update       update from GitHub (update.js)            (code)
 //
@@ -24,6 +34,10 @@ var path = require('path');
 var url = require('url');
 var common = require('./common');
 var update = require('./update');
+var album = require('./album');
+var weather = require('./weather');
+var ssap = require('./ssap');
+var clock = require('./clock');
 
 var MAX_BODY = 64 * 1024;
 var PHONE_DIR = path.join(__dirname, 'phone');
@@ -80,6 +94,28 @@ function broadcastThemes() {
   push('settings', common.readSettings().settings);
 }
 
+// One command from the phone remote; answered once the TV took it.
+function remote(req, res) {
+  readBody(req, res, guard(res, function (body) {
+    var input;
+    try { input = JSON.parse(body); } catch (e) { sendJson(res, 400, { error: 'JSON inválido' }); return; }
+    var done = guard(res, function (err) {
+      if (err) sendJson(res, err.status || 502, { error: err.message, status: ssap.status() });
+      else sendJson(res, 200, { ok: true });
+    });
+    if (!input || typeof input !== 'object') sendJson(res, 400, { error: 'pedido inválido' });
+    else if (input.button !== undefined) ssap.press(input.button, done);
+    else if (input.text !== undefined) ssap.type(input.text, input.replace === true, done);
+    else if (input.erase !== undefined) ssap.erase(input.erase, done);
+    else if (input.enter === true) ssap.enter(done);
+    else sendJson(res, 400, { error: 'pedido inválido' });
+  }));
+}
+
+function broadcastPhotos() {
+  push('photos', album.list());
+}
+
 // Wraps a callback that runs later, outside handle()'s try/catch.
 function guard(res, fn) {
   return function () {
@@ -117,6 +153,8 @@ function saveChange(req, res) {
     var next = common.merge(common.readSettings().settings, checked.settings);
     common.writeSettings(next);
     broadcast(next);
+    weather.use(next.weather);
+    if (checked.settings.fixClock !== undefined) clock.apply(next.fixClock !== false);
     sendJson(res, 200, { settings: next });
   }));
 }
@@ -133,12 +171,9 @@ function createTheme(req, res) {
 }
 
 // Streams the body to a temp file, enforcing the declared size, the upload
-// limit and the free space; the file is checked by its bytes afterwards.
-function upload(req, res, id, displayName, fit) {
-  if (!common.listCustom().some(function (d) { return d.id === id; })) {
-    sendJson(res, 404, { error: 'tema não encontrado' });
-    return;
-  }
+// limit and the free space; take(tmp) then checks the file by its bytes and
+// keeps it, returning the reply or { error }.
+function receive(req, res, take) {
   var size = Number(req.headers['content-length']);
   if (!(size > 0)) { sendJson(res, 411, { error: 'falta o tamanho do arquivo' }); return; }
   if (size > common.MAX_UPLOAD) { sendJson(res, 413, { error: 'arquivo grande demais (máximo 50 MB)' }); return; }
@@ -172,12 +207,53 @@ function upload(req, res, id, displayName, fit) {
       sendJson(res, 400, { error: 'envio incompleto' });
       return;
     }
-    var result = common.addMedia(id, tmp, displayName, fit);
+    var result = take(tmp);
     if (result.error) { sendJson(res, 400, { error: result.error }); return; }
-    broadcastThemes();
-    sendJson(res, 200, { theme: result.theme, file: result.file });
+    sendJson(res, 200, result);
   }));
   req.pipe(out);
+}
+
+function upload(req, res, id, displayName, fit) {
+  if (!common.listCustom().some(function (d) { return d.id === id; })) {
+    sendJson(res, 404, { error: 'tema não encontrado' });
+    return;
+  }
+  receive(req, res, function (tmp) {
+    var result = common.addMedia(id, tmp, displayName, fit);
+    if (!result.error) broadcastThemes();
+    return result;
+  });
+}
+
+function photos(req, res, parsed, parts) {
+  var file = parts[3] && decodeURIComponent(parts[3]);
+  if (parts.length === 3 && req.method === 'GET') { sendJson(res, 200, { photos: album.list() }); return true; }
+  if (parts.length === 3 && req.method === 'PUT') {
+    receive(req, res, function (tmp) {
+      var result = album.add(tmp, parsed.query.name, parsed.query.fit);
+      if (!result.error) broadcastPhotos();
+      return result;
+    });
+    return true;
+  }
+  if (parts.length === 4 && req.method === 'POST') {
+    readBody(req, res, guard(res, function (body) {
+      var input;
+      try { input = JSON.parse(body); } catch (e) { sendJson(res, 400, { error: 'JSON inválido' }); return; }
+      if (!album.setFit(file, input && input.fit)) { sendJson(res, 400, { error: 'foto ou enquadramento inválido' }); return; }
+      broadcastPhotos();
+      sendJson(res, 200, { file: file, fit: input.fit });
+    }));
+    return true;
+  }
+  if (parts.length === 4 && req.method === 'DELETE') {
+    if (!album.remove(file)) { sendJson(res, 404, { error: 'foto não encontrada' }); return true; }
+    broadcastPhotos();
+    sendJson(res, 200, { deleted: file });
+    return true;
+  }
+  return false;
 }
 
 function setFit(req, res, id, file) {
@@ -229,6 +305,10 @@ function events(req, res) {
   res.write('event: themes\ndata: ' + JSON.stringify(common.listCustom()) + '\n\n');
   res.write('event: settings\ndata: ' + JSON.stringify(common.readSettings().settings) + '\n\n');
   res.write('event: update\ndata: ' + JSON.stringify(update.status()) + '\n\n');
+  res.write('event: photos\ndata: ' + JSON.stringify(album.list()) + '\n\n');
+  res.write('event: weather\ndata: ' + JSON.stringify(weather.current()) + '\n\n');
+  res.write('event: remote\ndata: ' + JSON.stringify(ssap.status()) + '\n\n');
+  res.write('event: clock\ndata: ' + JSON.stringify(clock.status()) + '\n\n');
   listeners.push(res);
   // A comment every 25 s keeps idle connections from being dropped.
   var ping = setInterval(function () { res.write(': ping\n\n'); }, 25000);
@@ -262,7 +342,9 @@ function handle(req, res) {
     return;
   }
   if (media) {
-    var mediaFile = req.method === 'GET' && common.mediaPath(decodeURIComponent(media[1]), decodeURIComponent(media[2]));
+    var owner = decodeURIComponent(media[1]);
+    var name = decodeURIComponent(media[2]);
+    var mediaFile = req.method === 'GET' && (owner === 'album' ? album.mediaPath(name) : common.mediaPath(owner, name));
     if (!mediaFile) { sendJson(res, 404, { error: 'não encontrado' }); return; }
     serveMedia(req, res, mediaFile);
     return;
@@ -275,10 +357,23 @@ function handle(req, res) {
   }
   if (req.method === 'POST' && route === '/api/settings') { saveChange(req, res); return; }
   if (req.method === 'GET' && route === '/api/events') { events(req, res); return; }
+  if (route === '/api/remote') {
+    if (req.method === 'GET') { sendJson(res, 200, ssap.status()); return; }
+    if (req.method === 'POST') { remote(req, res); return; }
+  }
+  if (req.method === 'GET' && route === '/api/clock') { sendJson(res, 200, clock.status()); return; }
+  if (req.method === 'GET' && route === '/api/weather') { sendJson(res, 200, { weather: weather.current() }); return; }
+  if (req.method === 'GET' && route === '/api/places') {
+    weather.search(parsed.query.q, guard(res, function (err, places) {
+      if (err) { sendJson(res, 502, { error: 'não consegui procurar: ' + err.message }); return; }
+      sendJson(res, 200, { places: places });
+    }));
+    return;
+  }
   if (route === '/api/update') {
     if (req.method === 'GET') { sendJson(res, 200, update.status()); return; }
     if (req.method === 'POST') {
-      if (!update.start(function (s) { push('update', s); })) {
+      if (!update.start()) {
         sendJson(res, 409, { error: 'a atualização já está em andamento', status: update.status() });
         return;
       }
@@ -292,6 +387,7 @@ function handle(req, res) {
     if (req.method === 'POST') { createTheme(req, res); return; }
   }
   var parts = route.split('/'); // ['', 'api', 'themes', ID, 'media', FILE]
+  if (parts[2] === 'photos' && photos(req, res, parsed, parts)) return;
   if (parts[2] === 'themes' && parts[3]) {
     var id = decodeURIComponent(parts[3]);
     if (parts.length === 4 && req.method === 'DELETE') {
@@ -324,6 +420,24 @@ function handle(req, res) {
 if (require.main === module) {
   common.token(); // create the access code before anyone asks for the link
   update.recover();
+  update.watch(function (s) { push('update', s); });
+  weather.watch(function (w) { push('weather', w); });
+  ssap.watch(function (s) { push('remote', s); });
+  clock.watch(function (c) { push('clock', c); });
+  // The LG clock fix, once the system has settled and then every hour (the
+  // LG menu or a broadcast can set the zone back).
+  function fixClock() { clock.apply(common.readSettings().settings.fixClock !== false); }
+  setTimeout(function () {
+    fixClock();
+    setInterval(fixClock, 60 * 60 * 1000);
+  }, process.env.MINHA_TV_CLOCK_DELAY !== undefined ? Number(process.env.MINHA_TV_CLOCK_DELAY) : 60 * 1000);
+  weather.use(common.readSettings().settings.weather);
+  // A look at GitHub a little after start and then once a day, so the TV and
+  // the phone can say a new version is there. Installing waits for OK.
+  setTimeout(function () {
+    update.check();
+    setInterval(update.check, 24 * 60 * 60 * 1000);
+  }, process.env.MINHA_TV_CHECK_DELAY !== undefined ? Number(process.env.MINHA_TV_CHECK_DELAY) : 2 * 60 * 1000);
   var server = http.createServer(function (req, res) {
     try {
       handle(req, res);

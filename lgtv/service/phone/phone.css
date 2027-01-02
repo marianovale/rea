@@ -30,6 +30,7 @@ h1 { margin: 0; font-size: 18px; letter-spacing: 3px; text-transform: uppercase;
 }
 .status.ok { background: rgba(70, 200, 120, 0.16); color: #8be3ad; }
 .status.bad { background: rgba(255, 110, 90, 0.16); color: #ff9a88; }
+.hint.bad-text { color: #ff9a88; }
 
 main { padding: 4px 16px calc(32px + env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto; }
 section { margin-top: 26px; }
@@ -140,6 +141,8 @@ button.row { width: 100%; color: inherit; font: inherit; text-align: left; }
 
 .actions-row { margin-top: 4px; }
 
+[hidden] { display: none !important; }
+
 .error {
   margin: 16px;
   padding: 14px 16px;
@@ -148,3 +151,34 @@ button.row { width: 100%; color: inherit; font: inherit; text-align: left; }
   color: #ffb4a8;
 }
 .row.pick { cursor: pointer; }
+
+.search-row { display: flex; align-items: stretch; gap: 8px; }
+.search-row .field { flex: 1; width: auto; min-width: 0; }
+.search-row .secondary { flex: none; width: auto; margin-top: 0; min-height: 0; padding: 0 16px; }
+#places { margin-top: 8px; }
+a.secondary { text-decoration: none; }
+
+.pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-width: 300px; margin: 0 auto 12px; }
+.key {
+  min-height: 56px;
+  border: 0;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  font: inherit;
+  font-size: 18px;
+  font-weight: 600;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.key:active, .key.down { background: rgba(255, 255, 255, 0.22); }
+.key.ok { background: #ececf1; color: #0c0c10; }
+.keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.keys .key { min-height: 48px; font-size: 15px; }
+
+.photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 12px 0; }
+.photo { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: #000 center / cover no-repeat; }
+.photo.fit { background-size: contain; }
+.photo .icon-btn { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; font-size: 12px; border-radius: 50%; background: rgba(0, 0, 0, 0.55); }
+.photo .sub { position: absolute; left: 6px; bottom: 4px; color: rgba(255, 255, 255, 0.8); text-shadow: 0 1px 3px #000; }

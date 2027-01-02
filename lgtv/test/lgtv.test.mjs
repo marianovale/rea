@@ -76,9 +76,9 @@ test('the ipk has the webOS layout for the app, its root service and packageinfo
 
     const service = `./usr/palm/services/${serviceId}/`;
     assert.ok(serviceId.startsWith(appId + '.'));
-    assert.ok(data.has(service + 'service.js'));
-    assert.ok(data.has(service + 'update.js'));
-    assert.ok(data.has(service + 'certs.pem'));
+    for (const file of ['service.js', 'server.js', 'update.js', 'net.js', 'album.js', 'weather.js', 'ssap.js', 'clock.js', 'ssap-pairing.json', 'ssap-pairing.LICENSE', 'certs.pem']) {
+      assert.ok(data.has(service + file), file);
+    }
     // The updater installs the boot script from the package.
     assert.deepEqual(data.get(service + 'autostart.sh'), readFileSync(new URL('../tv/autostart.sh', import.meta.url)));
     assert.equal(JSON.parse(data.get(service + 'services.json')).services[0].name, serviceId);
@@ -554,6 +554,8 @@ test('phone settings: changes are validated against what the app offers', () => 
       wallpaper: { duna: 'dune-film-2021-1080.mp4', diablo4: 'none', noite: null },
       favorites: ['netflix', 'com.webos.app.hdmi3', 'netflix'],
       idleSeconds: 60,
+      idlePhotos: false,
+      photoSeconds: 60,
       somethingElse: true,
     }, themes);
     assert.deepEqual(Array.from(ok.errors), []);
@@ -562,16 +564,31 @@ test('phone settings: changes are validated against what the app offers', () => 
       wallpaper: { duna: 'dune-film-2021-1080.mp4', diablo4: 'none', noite: null },
       favorites: ['netflix', 'com.webos.app.hdmi3'], // duplicates dropped
       idleSeconds: 60,
+      idlePhotos: false,
+      photoSeconds: 60,
     });
     const bad = common.validate({
       theme: 'nope',
       wallpaper: { duna: '../../etc/passwd', nope: 'x.mp4' },
       favorites: ['ok', 'not ok!'],
       idleSeconds: 99999,
+      idlePhotos: 'sim',
+      photoSeconds: 2,
     }, themes);
-    assert.equal(bad.errors.length, 5);
+    assert.equal(bad.errors.length, 7);
     assert.equal(bad.settings.theme, undefined);
     assert.equal(bad.settings.favorites, undefined);
+    // The UniTV box: an input id, and its remote's link kept as given.
+    const link = 'http://192.168.15.40:8787/#t=0a1b2c3d4e5f60718293a4b5';
+    assert.deepEqual({ ...common.validate({ box: { input: 'com.webos.app.hdmi2', link } }, themes).settings.box },
+      { input: 'com.webos.app.hdmi2', link });
+    assert.deepEqual({ ...common.validate({ box: { input: 'com.webos.app.hdmi2' } }, themes).settings.box },
+      { input: 'com.webos.app.hdmi2' });
+    assert.equal(common.validate({ box: null }, themes).settings.box, null);
+    for (const box of [{ input: 'hdmi 2' }, { input: 'com.webos.app.hdmi2', link: 'javascript:alert(1)' },
+      { input: 'com.webos.app.hdmi2', link: 'file:///etc/passwd' }, 'hdmi2']) {
+      assert.deepEqual(Array.from(common.validate({ box }, themes).errors), ['box inválido (entrada ou link do controle)']);
+    }
     // null puts a theme's wallpaper back to its default.
     const merged = common.merge({ wallpaper: { duna: 'a.mp4', diablo4: 'b.mp4' } }, { wallpaper: { duna: null } });
     assert.deepEqual(merged, { wallpaper: { diablo4: 'b.mp4' } });
@@ -897,6 +914,45 @@ test('phone server: create a theme, upload, serve with byte ranges, delete', asy
   }
 });
 
+const FAKE_JPG = Buffer.concat([Buffer.from('ffd8ffe000104a464946', 'hex'), Buffer.alloc(64)]);
+
+test('phone server: the idle album takes photos only, serves, refits and removes them', async () => {
+  const s = await startPhoneServer();
+  try {
+    const put = (bytes, name) => fetch(`${s.base}/api/photos?name=${encodeURIComponent(name)}&fit=fit`, {
+      method: 'PUT', headers: { 'X-Token': s.code }, body: bytes,
+    });
+    assert.deepEqual(await (await s.call('/api/photos')).json(), { photos: [] });
+    const video = await put(fakeMp4(), 'Vídeo');
+    assert.equal(video.status, 400);
+    assert.match((await video.json()).error, /só de fotos/);
+
+    const pushed = readEvents(`${s.base}/api/events?t=${s.code}`, (seen) => seen.some((x) => x.length === 1), 'photos');
+    await new Promise((r) => setTimeout(r, 200)); // let the listener connect
+    const ok = await (await put(FAKE_JPG, '  Praia   2024 ')).json();
+    assert.match(ok.file, /^[0-9a-f]{16}\.jpg$/);
+    assert.deepEqual((await pushed).pop(), [{ file: ok.file, name: 'Praia 2024', fit: 'fit' }]);
+
+    const media = `/media/album/${ok.file}`;
+    assert.equal((await s.call(media, { token: null })).status, 401);
+    const got = await s.call(media);
+    assert.equal(got.headers.get('content-type'), 'image/jpeg');
+    assert.deepEqual(Buffer.from(await got.arrayBuffer()), FAKE_JPG);
+    assert.equal((await s.call('/media/album/..%2Fsettings.json')).status, 404);
+
+    assert.equal((await s.call(`/api/photos/${ok.file}`, { method: 'POST', body: { fit: 'fill' } })).status, 200);
+    assert.equal((await s.call(`/api/photos/${ok.file}`, { method: 'POST', body: { fit: 'zoom' } })).status, 400);
+    assert.equal((await (await s.call('/api/photos')).json()).photos[0].fit, 'fill');
+
+    assert.equal((await s.call(`/api/photos/${ok.file}`, { method: 'DELETE' })).status, 200);
+    assert.equal((await s.call(`/api/photos/${ok.file}`, { method: 'DELETE' })).status, 404);
+    assert.equal((await s.call(media)).status, 404);
+    assert.deepEqual(await (await s.call('/api/photos')).json(), { photos: [] });
+  } finally {
+    s.stop();
+  }
+});
+
 // QR modules from python-qrcode (error level M, byte mode, same mask), one
 // hex number per row. The encoder was also compared with it for versions
 // 1–40 and its codes decoded with OpenCV; these keep that result.
@@ -1145,7 +1201,7 @@ async function updateFixture({ corrupt = false } = {}) {
 
 async function waitFor(check, ms = 5000) {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) {
-    if (check()) return;
+    if (await check()) return;
   }
   assert.fail('timed out');
 }
@@ -1270,5 +1326,342 @@ test('update: HTTPS to the release trusts the roots the updater loads, not only 
   } finally {
     release.close();
     rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test('update: the daily look tells of a newer version and installs nothing', async () => {
+  const f = await updateFixture();
+  const s = await startPhoneServer({ dir: f.dir, lunaSend: FAKE_INSTALLER, env: { ...f.env, MINHA_TV_CHECK_DELAY: '300' } });
+  try {
+    const events = await followUpdates(s);
+    const told = (await events.until((e) => e.available !== undefined, 5000)).pop();
+    events.close();
+    assert.deepEqual(told, { state: 'idle', message: '', installed: '1.13.2', available: f.version });
+    assert.deepEqual(await (await s.call('/api/update')).json(), told);
+    assert.equal(existsSync(join(f.dir, 'luna.log')), false, 'nothing was installed');
+    assert.equal(JSON.parse(readFileSync(join(f.app, 'appinfo.json'), 'utf8')).version, '1.13.2');
+  } finally {
+    s.stop();
+    f.release.close();
+  }
+});
+
+// Replies shaped like Open-Meteo's (see open-meteo.com/en/docs and
+// open-meteo.com/en/docs/geocoding-api).
+const OPEN_METEO_FORECAST = {
+  latitude: -23.5, longitude: -46.625, utc_offset_seconds: -10800, timezone: 'America/Sao_Paulo',
+  current_units: { time: 'iso8601', interval: 'seconds', temperature_2m: '°C', weather_code: 'wmo code', is_day: '' },
+  current: { time: '2027-01-02T10:00', interval: 900, temperature_2m: 24.6, weather_code: 61, is_day: 1 },
+  daily_units: { time: 'iso8601', temperature_2m_max: '°C', temperature_2m_min: '°C' },
+  daily: { time: ['2027-01-02'], temperature_2m_max: [28.4], temperature_2m_min: [18.5] },
+};
+const OPEN_METEO_PLACES = {
+  results: [
+    { id: 3448439, name: 'São Paulo', latitude: -23.5475, longitude: -46.63611, country_code: 'BR',
+      timezone: 'America/Sao_Paulo', country: 'Brasil', admin1: 'São Paulo' },
+    { id: 1, name: 'São Paulo de Olivença', latitude: -3.37833, longitude: -68.8725, country: 'Brasil', admin1: 'Amazonas' },
+    { id: 2, name: 'Sem coordenadas', country: 'Brasil' },
+  ],
+  generationtime_ms: 1.2,
+};
+
+test('weather: Open-Meteo replies become the facts the TV shows', () => {
+  const weather = requireCjs(fileURLToPath(new URL('../service/weather.js', import.meta.url)));
+  assert.deepEqual({ ...weather.parseForecast(OPEN_METEO_FORECAST) },
+    { temp: 25, kind: 'rain', text: 'Chuva', day: true, max: 28, min: 19 });
+  // What Open-Meteo leaves out stays out; no temperature means nothing to show.
+  assert.deepEqual({ ...weather.parseForecast({ current: { temperature_2m: -0.4, weather_code: 42 } }) }, { temp: 0 });
+  assert.equal(weather.parseForecast({ current: {} }), null);
+  assert.equal(weather.parseForecast({ error: true, reason: 'x' }), null);
+  assert.deepEqual(JSON.parse(JSON.stringify(weather.parsePlaces(OPEN_METEO_PLACES))), [
+    { name: 'São Paulo', latitude: -23.5475, longitude: -46.6361, region: 'São Paulo, Brasil' },
+    { name: 'São Paulo de Olivença', latitude: -3.3783, longitude: -68.8725, region: 'Amazonas, Brasil' },
+  ]);
+  assert.deepEqual(Array.from(weather.parsePlaces({ generationtime_ms: 1 })), []); // no match: no results key
+  assert.equal(weather.cleanPlace({ name: 'X', latitude: 91, longitude: 0 }), null);
+  assert.equal(weather.cleanPlace({ name: '', latitude: 0, longitude: 0 }), null);
+});
+
+test('weather: the chosen place is fetched, pushed live, searched and turned off', async () => {
+  const seen = [];
+  const meteo = createServer((req, res) => {
+    seen.push(req.url);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(req.url.startsWith('/search') ? OPEN_METEO_PLACES : OPEN_METEO_FORECAST));
+  });
+  await new Promise((r) => meteo.listen(0, '127.0.0.1', r));
+  const at = `http://127.0.0.1:${meteo.address().port}`;
+  const s = await startPhoneServer({ env: { MINHA_TV_WEATHER_URL: `${at}/forecast`, MINHA_TV_GEOCODING_URL: `${at}/search` } });
+  try {
+    const found = await (await s.call('/api/places?q=' + encodeURIComponent('São Paulo'))).json();
+    assert.equal(found.places[0].name, 'São Paulo');
+    assert.match(seen[0], /^\/search\?name=S%C3%A3o%20Paulo&count=8&language=pt&format=json$/);
+    assert.deepEqual(await (await s.call('/api/places?q=a')).json(), { places: [] });
+
+    const pushed = readEvents(`${s.base}/api/events?t=${s.code}`, (w) => w.some((x) => x && x.temp !== undefined), 'weather');
+    await new Promise((r) => setTimeout(r, 200)); // let the listener connect
+    assert.equal((await s.call('/api/settings', { method: 'POST', body: { weather: { name: 'Lá', latitude: 100, longitude: 0 } } })).status, 400);
+    assert.equal((await s.call('/api/settings', { method: 'POST', body: { weather: found.places[0] } })).status, 200);
+    const live = (await pushed).pop();
+    assert.deepEqual({ ...live, at: 0 }, { temp: 25, kind: 'rain', text: 'Chuva', day: true, max: 28, min: 19, place: 'São Paulo', at: 0 });
+    assert.match(seen[seen.length - 1], /^\/forecast\?latitude=-23.5475&longitude=-46.6361&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1$/);
+    assert.equal((await (await s.call('/api/weather')).json()).weather.temp, 25);
+
+    assert.equal((await s.call('/api/settings', { method: 'POST', body: { weather: null } })).status, 200);
+    assert.deepEqual(await (await s.call('/api/weather')).json(), { weather: null });
+  } finally {
+    s.stop();
+    meteo.close();
+  }
+});
+
+test('weather: Open-Meteo\'s request limit (HTTP 429) is told as such', async () => {
+  const meteo = createServer((req, res) => {
+    res.writeHead(429, { 'Content-Type': 'application/json' });
+    res.end('{"error":true,"reason":"Daily API request limit exceeded. Please try again tomorrow."}');
+  });
+  await new Promise((r) => meteo.listen(0, '127.0.0.1', r));
+  const at = `http://127.0.0.1:${meteo.address().port}`;
+  const s = await startPhoneServer({ env: { MINHA_TV_WEATHER_URL: `${at}/forecast`, MINHA_TV_GEOCODING_URL: `${at}/search` } });
+  try {
+    const search = await s.call('/api/places?q=Rio');
+    assert.equal(search.status, 502);
+    assert.match((await search.json()).error, /limite de pedidos/);
+    const pushed = readEvents(`${s.base}/api/events?t=${s.code}`, (w) => w.some((x) => x && x.error), 'weather');
+    await new Promise((r) => setTimeout(r, 200));
+    await s.call('/api/settings', { method: 'POST', body: { weather: { name: 'Rio', latitude: -22.9, longitude: -43.2 } } });
+    assert.match((await pushed).pop().error, /limite de pedidos/);
+  } finally {
+    s.stop();
+    meteo.close();
+  }
+});
+
+test('weather: a TV without internet gets a reason, not a temperature', async () => {
+  const s = await startPhoneServer({ env: { MINHA_TV_WEATHER_URL: 'http://127.0.0.1:9/forecast' } });
+  try {
+    const pushed = readEvents(`${s.base}/api/events?t=${s.code}`, (w) => w.some((x) => x && x.error), 'weather');
+    await new Promise((r) => setTimeout(r, 200));
+    await s.call('/api/settings', { method: 'POST', body: { weather: { name: 'Rio', latitude: -22.9, longitude: -43.2 } } });
+    const w = (await pushed).pop();
+    assert.equal(w.place, 'Rio');
+    assert.match(w.error, /não consegui falar com 127\.0\.0\.1 \(ECONNREFUSED\)/);
+  } finally {
+    s.stop();
+  }
+});
+
+// A stand-in for the TV's SSAP WebSocket (port 3000): a minimal RFC 6455
+// server that pairs like webOS (a PROMPT answer, then "registered" with a
+// key), names a button socket and records what arrives.
+async function startFakeSsap({ decline = false } = {}) {
+  const { createHash } = await import('node:crypto');
+  const seen = { registers: [], requests: [], buttons: [], pongs: 0 };
+  const server = createServer();
+  const frame = (text, opcode = 1) => {
+    const body = Buffer.from(text);
+    const n = body.length;
+    const head = n < 126 ? Buffer.from([0x80 | opcode, n])
+      : Buffer.from([0x80 | opcode, 126, n >> 8, n & 0xff]);
+    return Buffer.concat([head, body]);
+  };
+  server.on('upgrade', (req, socket) => {
+    const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    const pointerSocket = req.url.endsWith('netinput.pointer.sock');
+    const send = (obj) => socket.write(frame(JSON.stringify(obj)));
+    let buffer = Buffer.alloc(0);
+    socket.on('data', (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      while (buffer.length >= 2) {
+        let len = buffer[1] & 0x7f;
+        let at = 2;
+        if (len === 126) { len = buffer.readUInt16BE(2); at = 4; }
+        assert.ok(buffer[1] & 0x80, 'client frames are masked');
+        if (buffer.length < at + 4 + len) return;
+        const mask = buffer.subarray(at, at + 4);
+        const body = Buffer.from(buffer.subarray(at + 4, at + 4 + len)).map((b, i) => b ^ mask[i & 3]);
+        const opcode = buffer[0] & 0x0f;
+        buffer = buffer.subarray(at + 4 + len);
+        if (opcode === 10) { seen.pongs++; continue; }
+        const text = Buffer.from(body).toString('utf8');
+        if (pointerSocket) { seen.buttons.push(text); continue; }
+        const m = JSON.parse(text);
+        if (m.type === 'register') {
+          seen.registers.push(m.payload);
+          if (decline) { send({ type: 'error', id: m.id, error: '403 User rejected pairing' }); continue; }
+          if (m.payload['client-key'] === 'c0ffee00c0ffee00') {
+            send({ type: 'registered', id: m.id, payload: { 'client-key': 'c0ffee00c0ffee00' } });
+          } else {
+            send({ type: 'response', id: m.id, payload: { pairingType: 'PROMPT', returnValue: true } });
+            setTimeout(() => send({ type: 'registered', id: m.id, payload: { 'client-key': 'c0ffee00c0ffee00' } }), 150);
+          }
+          socket.write(frame('hi', 9)); // a ping the client must answer
+        } else if (m.uri === 'ssap://com.webos.service.networkinput/getPointerInputSocket') {
+          // Long enough for a 16-bit length frame.
+          send({ type: 'response', id: m.id, payload: { returnValue: true, note: 'x'.repeat(300),
+            socketPath: `ws://127.0.0.1:${server.address().port}/resources/0a1b/netinput.pointer.sock` } });
+        } else {
+          seen.requests.push({ uri: m.uri, payload: m.payload });
+          send({ type: 'response', id: m.id, payload: { returnValue: true } });
+        }
+      }
+    });
+    socket.on('error', () => {});
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { port: server.address().port, seen, close: () => { server.closeAllConnections?.(); server.close(); } };
+}
+
+test('remote: the phone pairs once with the TV, then sends buttons and text', async () => {
+  const tv = await startFakeSsap();
+  const dir = mkdtempSync(join(tmpdir(), 'lgtv-server-'));
+  const env = { MINHA_TV_SSAP_PORT: String(tv.port) };
+  let s = await startPhoneServer({ dir, env });
+  try {
+    assert.deepEqual(await (await s.call('/api/remote')).json(), { state: 'idle', message: '', paired: false });
+    const prompt = readEvents(`${s.base}/api/events?t=${s.code}`, (r) => r.some((x) => x.state === 'pairing'), 'remote');
+    await new Promise((r) => setTimeout(r, 200));
+    const press = (body) => s.call('/api/remote', { method: 'POST', body });
+    assert.equal((await press({ button: 'UP' })).status, 200);
+    assert.match((await prompt).pop().message, /Aceite o pedido na tela da TV/);
+    assert.equal(tv.seen.registers[0].manifest.signed.appId, 'com.lge.test');
+    assert.equal(tv.seen.registers[0]['client-key'], undefined);
+    assert.equal(readFileSync(join(dir, 'data', 'ssap-key'), 'utf8').trim(), 'c0ffee00c0ffee00');
+    assert.equal(statSync(join(dir, 'data', 'ssap-key')).mode & 0o777, 0o600);
+
+    assert.equal((await press({ button: 'ENTER' })).status, 200);
+    assert.equal((await press({ text: 'olá mundo', replace: true })).status, 200);
+    assert.equal((await press({ erase: 2 })).status, 200);
+    assert.equal((await press({ enter: true })).status, 200);
+    assert.equal((await press({ button: 'REBOOT' })).status, 400);
+    assert.equal((await press({ erase: 0 })).status, 400);
+    await waitFor(() => tv.seen.buttons.length === 2);
+    assert.deepEqual(tv.seen.buttons, ['type:button\nname:UP\n\n', 'type:button\nname:ENTER\n\n']);
+    assert.deepEqual(tv.seen.requests, [
+      { uri: 'ssap://com.webos.service.ime/insertText', payload: { text: 'olá mundo', replace: 1 } },
+      { uri: 'ssap://com.webos.service.ime/deleteCharacters', payload: { count: 2 } },
+      { uri: 'ssap://com.webos.service.ime/sendEnterKey', payload: {} },
+    ]);
+    assert.ok(tv.seen.pongs >= 1, 'the ping was answered');
+    assert.equal((await (await s.call('/api/remote')).json()).paired, true);
+
+    // After a restart the saved key is sent and no prompt shows.
+    s.stop({ keep: true });
+    s = await startPhoneServer({ dir, env });
+    assert.equal((await s.call('/api/remote', { method: 'POST', body: { button: 'BACK' } })).status, 200);
+    assert.equal(tv.seen.registers[1]['client-key'], 'c0ffee00c0ffee00');
+    await waitFor(() => tv.seen.buttons.length === 3);
+    assert.equal(tv.seen.buttons[2], 'type:button\nname:BACK\n\n');
+  } finally {
+    s.stop();
+    tv.close();
+  }
+});
+
+test('remote: a refused prompt or a TV without LG Connect Apps gets a reason', async () => {
+  const tv = await startFakeSsap({ decline: true });
+  let s = await startPhoneServer({ env: { MINHA_TV_SSAP_PORT: String(tv.port) } });
+  try {
+    const refused = await s.call('/api/remote', { method: 'POST', body: { button: 'UP' } });
+    assert.equal(refused.status, 502);
+    const body = await refused.json();
+    assert.match(body.error, /recusado na TV/);
+    assert.equal(body.status.state, 'failed');
+    assert.equal(existsSync(join(s.dir, 'data', 'ssap-key')), false);
+  } finally {
+    s.stop();
+    tv.close();
+  }
+  s = await startPhoneServer({ env: { MINHA_TV_SSAP_PORT: '9' } });
+  try {
+    const off = await s.call('/api/remote', { method: 'POST', body: { button: 'UP' } });
+    assert.equal(off.status, 502);
+    assert.match((await off.json()).error, /LG Connect Apps/);
+  } finally {
+    s.stop();
+  }
+});
+
+// A luna-send that keeps the time zone preference in a file, like the
+// system service does, and answers getSystemTime from it.
+function zoneLuna(dir, { refuse = false } = {}) {
+  return `#!/bin/sh
+Z=${join(dir, 'zone.json')}
+case "$3" in
+  *getPreferences) printf '{"returnValue":true,"timeZone":%s}' "$(cat "$Z")" ;;
+  *setPreferences)
+    ${refuse ? `echo '{"returnValue":false,"errorText":"denied"}'` : `node -e 'process.stdout.write(JSON.stringify(JSON.parse(process.argv[1]).timeZone))' "$4" > "$Z"; echo '{"returnValue":true}'`} ;;
+  *getSystemTime) node -e 'const z=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(JSON.stringify({returnValue:true,timezone:z.ZoneID}))' "$Z" ;;
+esac
+`;
+}
+
+const SAO_PAULO = { offsetFromUTC: -180, City: 'São Paulo', supportsDST: 1, CountryCode: 'BR', Description: 'Brasilia Time', Country: 'Brazil', ZoneID: 'America/Sao_Paulo', preferred: true };
+const BELEM = { City: 'Belém', Description: 'Brasilia Time', CountryCode: 'BR', Country: 'Brazil', supportsDST: 0, ZoneID: 'America/Belem', offsetFromUTC: -180 };
+
+function zonesFile(dir, list = [SAO_PAULO, BELEM]) {
+  const file = join(dir, 'ext-timezones.json');
+  writeFileSync(file, JSON.stringify({ syszones: [], timeZone: list }));
+  return file;
+}
+
+test('clock: São Paulo becomes the TV\'s own Belém entry, and turning it off puts São Paulo back', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lgtv-server-'));
+  writeFileSync(join(dir, 'zone.json'), JSON.stringify(SAO_PAULO));
+  const env = { MINHA_TV_CLOCK_DELAY: '0', MINHA_TV_ZONES_FILE: zonesFile(dir) };
+  let s = await startPhoneServer({ dir, env, lunaSend: zoneLuna(dir) });
+  try {
+    await waitFor(async () => (await (await s.call('/api/clock')).json()).state === 'fixed');
+    const fixed = await (await s.call('/api/clock')).json();
+    assert.equal(fixed.zone, 'America/Belem');
+    assert.equal(fixed.original, 'America/Sao_Paulo');
+    assert.match(fixed.message, /Belém.*São Paulo/);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'zone.json'), 'utf8')), BELEM);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'data', 'clock.json'), 'utf8')).original, SAO_PAULO);
+
+    // A restart finds its own change and leaves it.
+    s.stop({ keep: true });
+    s = await startPhoneServer({ dir, env, lunaSend: zoneLuna(dir) });
+    await waitFor(async () => (await (await s.call('/api/clock')).json()).state === 'fixed');
+
+    assert.equal((await s.call('/api/settings', { method: 'POST', body: { fixClock: false } })).status, 200);
+    await waitFor(async () => (await (await s.call('/api/clock')).json()).state === 'off');
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'zone.json'), 'utf8')), SAO_PAULO);
+    assert.equal(existsSync(join(dir, 'data', 'clock.json')), false);
+    assert.equal((await s.call('/api/settings', { method: 'POST', body: { fixClock: 'sim' } })).status, 400);
+  } finally {
+    s.stop();
+  }
+});
+
+test('clock: another zone is left alone, and a refused change gets a reason', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lgtv-server-'));
+  const lisbon = { City: 'Lisbon', ZoneID: 'Europe/Lisbon', supportsDST: 1, offsetFromUTC: 0 };
+  writeFileSync(join(dir, 'zone.json'), JSON.stringify(lisbon));
+  let s = await startPhoneServer({ dir, env: { MINHA_TV_CLOCK_DELAY: '0', MINHA_TV_ZONES_FILE: zonesFile(dir) }, lunaSend: zoneLuna(dir) });
+  try {
+    await waitFor(async () => (await (await s.call('/api/clock')).json()).state === 'not-needed');
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'zone.json'), 'utf8')), lisbon);
+  } finally {
+    s.stop({ keep: true });
+  }
+  writeFileSync(join(dir, 'zone.json'), JSON.stringify(SAO_PAULO));
+  s = await startPhoneServer({ dir, env: { MINHA_TV_CLOCK_DELAY: '0', MINHA_TV_ZONES_FILE: zonesFile(dir) }, lunaSend: zoneLuna(dir, { refuse: true }) });
+  try {
+    await waitFor(async () => (await (await s.call('/api/clock')).json()).state === 'failed');
+    assert.match((await (await s.call('/api/clock')).json()).message, /denied/);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'zone.json'), 'utf8')), SAO_PAULO);
+  } finally {
+    s.stop({ keep: true });
+  }
+  // A TV list without the replacement zone changes nothing.
+  s = await startPhoneServer({ dir, env: { MINHA_TV_CLOCK_DELAY: '0', MINHA_TV_ZONES_FILE: zonesFile(dir, [SAO_PAULO]) }, lunaSend: zoneLuna(dir) });
+  try {
+    await waitFor(async () => (await (await s.call('/api/clock')).json()).state === 'failed');
+    assert.match((await (await s.call('/api/clock')).json()).message, /não tem America\/Belem/);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'zone.json'), 'utf8')), SAO_PAULO);
+  } finally {
+    s.stop();
   }
 });
