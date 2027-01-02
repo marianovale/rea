@@ -224,6 +224,30 @@ Toque no botão para voltar ao modo normal. Com um conversor estéreo, deixe a
 saída digital do box em PCM. O chiado com o box desligado vem do conversor ou da
 caixa, não do box.
 
+### Check-up do box
+
+A aba **Box** da página do celular procura sinais de vírus e mostra o que usa a
+memória e a internet do box. Ela só olha: não muda nem desativa nada.
+
+- **Vírus conhecidos**: procura os arquivos e apps que as análises publicadas
+  descrevem para [Vo1d](https://github.com/DoctorWebLtd/malware-iocs/tree/master/Android.Vo1d),
+  [Pandora](https://github.com/DoctorWebLtd/malware-iocs/tree/master/Android.Pandora),
+  [CoreJava](https://github.com/DesktopECHO/T95-H616-Malware) e
+  [x.cpe](https://www.malwarebytes.com/blog/mobile/2026/11/a-hidden-backdoor-put-1-3-million-tv-boxes-to-work-for-criminals).
+  Um app só com o mesmo nome aparece em amarelo, porque o nome não prova nada.
+- **Proteções do sistema**: se a depuração ADB exige autorização, se o sistema
+  foi assinado com a chave de testes do Android e se há acesso total (`su`).
+- **Internet**: quanto cada app recebeu e enviou nas últimas 48 horas, a que
+  servidores está conectado agora e que portas abre para a rede da casa.
+- **Apps de fábrica que não reconheço**: os que, pelo nome, não são do Android,
+  do Google nem da Allwinner.
+
+**Um resultado limpo não prova que o box está limpo.** Um vírus pode ser novo ou
+estar dentro do próprio sistema. O que o box não deixa ver aparece em cinza.
+
+**Copiar relatório** copia a lista completa, com todos os apps e servidores, para
+alguém analisar. Ela não tem o código de acesso do controle.
+
 ### Diagnóstico pela TV
 
 **Diagnóstico** mostra na TV:
@@ -333,12 +357,14 @@ contas pessoais nele.
 ```bash
 node --test "unitv/**/*.test.mjs"
 (cd unitv/box && gradle testReleaseUnitTest)   # precisa do Android SDK
+python3 unitv/box/test_checkup.py APK          # precisa de um emulador de Android
 python3 unitv/box/test_start.py APK            # precisa de um emulador de Android
 ```
 
 Os dois primeiros usam um `adb` falso, então não precisam do aparelho. O
-terceiro desliga e liga um Android virtual e confere se o app volta sozinho. O
-workflow `UniTV` do GitHub Actions roda os três e gera o APK.
+terceiro faz o check-up de um Android virtual e compara com o que há nele. O
+quarto desliga e liga esse Android e confere se o app volta sozinho. O workflow
+`UniTV` do GitHub Actions roda os quatro e gera o APK.
 
 ## Próximos passos
 

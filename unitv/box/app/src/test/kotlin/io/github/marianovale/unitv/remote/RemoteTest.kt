@@ -1,5 +1,8 @@
 package io.github.marianovale.unitv.remote
 
+import io.github.marianovale.unitv.checkup.BoxShell
+import io.github.marianovale.unitv.checkup.Checkup
+import io.github.marianovale.unitv.checkup.Space
 import io.github.marianovale.unitv.games.Drive
 import io.github.marianovale.unitv.games.FakeDrive
 import io.github.marianovale.unitv.games.Games
@@ -351,6 +354,7 @@ class HttpServerTest {
                 Drive(drive.address), LocalShell(), NO_EMULATOR, { home }, { 5L }, { gamesFolder }, { gamesFolder = it },
                 "$home/Jogos",
             ),
+            Checkup(BoxShell(), { emptyList() }, { Space(8, 3) }, { "" }, { true }, "1.0"),
             token = { "secret" },
             html = { "<html>remote</html>".toByteArray() },
         ),
@@ -402,6 +406,16 @@ class HttpServerTest {
         val (status, body) = call("POST", "/api/key", "{\"key\":\"home\"}")
         assertEquals(502, status)
         assertEquals("cmd: not found", JSONObject(body).getString("error"))
+    }
+
+    @Test
+    fun servesTheCheckup() {
+        val (status, body) = call("GET", "/api/checkup")
+        assertEquals(200, status, body)
+        val report = JSONObject(body)
+        assertEquals("ok", report.getJSONArray("findings").getJSONObject(0).getString("level"))
+        assertEquals(3, report.getJSONObject("storage").getLong("free"))
+        assertEquals(401, call("GET", "/api/checkup", token = null).first)
     }
 
     @Test

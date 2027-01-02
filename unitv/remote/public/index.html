@@ -451,6 +451,42 @@
         margin: 12px 0 0;
       }
 
+      .finding {
+        background: var(--surface);
+        border-left: 4px solid var(--muted);
+        border-radius: 12px;
+        padding: 10px 12px;
+        font-size: 14px;
+      }
+      .finding.ok {
+        border-color: var(--ok);
+      }
+      .finding.look {
+        border-color: #ffc940;
+      }
+      .finding.bad {
+        border-color: var(--bad);
+      }
+      .finding div {
+        color: var(--muted);
+        margin-top: 2px;
+        overflow-wrap: anywhere;
+      }
+      #checkup h2 {
+        font-size: 14px;
+        color: var(--muted);
+        margin: 20px 0 8px;
+      }
+      #checkup p {
+        color: var(--muted);
+        font-size: 14px;
+        margin: 0 0 8px;
+      }
+      #copy-checkup {
+        width: 100%;
+        margin-top: 20px;
+      }
+
       #toast {
         position: fixed;
         left: 50%;
@@ -502,6 +538,7 @@
       <button class="active" data-tab="remote">Controle</button>
       <button data-tab="apps">Apps</button>
       <button data-tab="games" id="games-tab" hidden>Jogos</button>
+      <button data-tab="box" id="box-tab" hidden>Box</button>
     </nav>
 
     <section id="tab-remote">
@@ -702,6 +739,30 @@
       <div id="games"></div>
     </section>
 
+    <!-- Only the box app can look into the box. -->
+    <section id="tab-box" hidden>
+      <div class="apps-head">
+        <h2>Check-up do box</h2>
+        <button class="icon-btn" id="run-checkup">Verificar de novo</button>
+      </div>
+      <div class="empty" id="checkup-state"></div>
+      <div id="checkup" hidden>
+        <div class="list" id="findings"></div>
+        <h2>Memória</h2>
+        <p id="memory"></p>
+        <div class="list" id="memory-owners"></div>
+        <h2 id="traffic-title"></h2>
+        <div class="list" id="traffic-owners"></div>
+        <h2>Apps de fábrica que não reconheço</h2>
+        <p>
+          Pelo nome, não são do Android, do Google nem do fabricante do chip.
+          Isso não quer dizer que sejam ruins.
+        </p>
+        <div class="list" id="unknown-apps"></div>
+        <button class="primary" id="copy-checkup">Copiar relatório</button>
+      </div>
+    </section>
+
     <div id="toast" role="status" aria-live="polite"></div>
 
     <script>
@@ -809,7 +870,7 @@
           lastStatusError = "";
           // The box app drives the box it runs on, so there is no IP to pick.
           onBox = Boolean(s.onBox);
-          $("games-tab").hidden = !onBox;
+          $("games-tab").hidden = $("box-tab").hidden = !onBox;
           $("toggle-connect").hidden = onBox;
           if (onBox) $("connect").classList.remove("open");
           const name =
@@ -952,10 +1013,11 @@
         tab.addEventListener("click", () => {
           for (const t of document.querySelectorAll("nav button"))
             t.classList.toggle("active", t === tab);
-          for (const name of ["remote", "apps", "games"])
+          for (const name of ["remote", "apps", "games", "box"])
             $(`tab-${name}`).hidden = tab.dataset.tab !== name;
           if (tab.dataset.tab === "apps" && apps.length === 0) loadApps();
           if (tab.dataset.tab === "games") loadGames();
+          if (tab.dataset.tab === "box" && !checkup) runCheckup();
         });
       }
 
@@ -1366,6 +1428,110 @@
         const link = $("folder-link").value;
         if (await loadGames("POST", "/folder", { link }))
           $("games-folder").hidden = true;
+      });
+
+      // The check-up: what the box found out about itself. It only looks.
+      let checkup = null;
+
+      function boxItem(title, ...notes) {
+        return el("div", { className: "item" }, [
+          el("div", { className: "name" }, [
+            el("div", { textContent: title }),
+            ...notes
+              .filter(Boolean)
+              .map((note) =>
+                el("small", { className: "wrap", textContent: note }),
+              ),
+          ]),
+        ]);
+      }
+
+      function boxList(id, items) {
+        $(id).replaceChildren(
+          ...(items.length
+            ? items
+            : [el("div", { className: "empty", textContent: "Nada aqui." })]),
+        );
+      }
+
+      function renderCheckup() {
+        const { findings, memory, storage, owners, unknown } = checkup;
+        $("findings").replaceChildren(
+          ...findings.map(({ level, title, detail }) =>
+            el("div", { className: `finding ${level}` }, [
+              el("b", { textContent: title }),
+              el("div", { textContent: detail }),
+            ]),
+          ),
+        );
+        $("memory").textContent =
+          `Livre: ${size(memory.free)} de ${size(memory.total)}. ` +
+          `Armazenamento livre: ${size(storage.free)} de ${size(storage.total)}.`;
+        boxList(
+          "memory-owners",
+          owners
+            .filter((o) => o.memory > 0)
+            .slice(0, 8)
+            .map((o) => boxItem(o.name, size(o.memory))),
+        );
+        $("traffic-title").textContent =
+          `Internet nas últimas ${checkup.trafficHours} horas`;
+        boxList(
+          "traffic-owners",
+          owners
+            .filter((o) => o.received + o.sent > 0 || o.hosts.length)
+            .sort((a, b) => b.received + b.sent - a.received - a.sent)
+            .slice(0, 10)
+            .map((o) =>
+              boxItem(
+                o.name,
+                `recebeu ${size(o.received)} · enviou ${size(o.sent)}`,
+                o.hosts.length && `conectado agora a ${o.hosts.join(", ")}`,
+              ),
+            ),
+        );
+        boxList(
+          "unknown-apps",
+          unknown.map((app) =>
+            boxItem(
+              app.name,
+              app.package,
+              [...(app.enabled ? [] : ["desativado"]), ...app.powers].join(
+                " · ",
+              ),
+            ),
+          ),
+        );
+      }
+
+      async function runCheckup() {
+        $("run-checkup").disabled = true;
+        $("checkup").hidden = true;
+        $("checkup-state").textContent =
+          "Verificando… pode levar um minuto. Nada é mudado no box.";
+        try {
+          checkup = await api("GET", "/api/checkup");
+          renderCheckup();
+          $("checkup-state").textContent = "";
+          $("checkup").hidden = false;
+        } catch (error) {
+          $("checkup-state").textContent = error.message;
+        }
+        $("run-checkup").disabled = false;
+      }
+
+      $("run-checkup").addEventListener("click", runCheckup);
+      // The page comes over plain HTTP, where the browser only offers the old
+      // way to copy.
+      $("copy-checkup").addEventListener("click", () => {
+        const field = el("textarea", { value: checkup.text, readOnly: true });
+        field.style.cssText = "position:fixed;top:0;opacity:0;user-select:text";
+        document.body.append(field);
+        field.focus();
+        field.setSelectionRange(0, field.value.length);
+        const copied = document.execCommand("copy");
+        field.remove();
+        toast(copied ? "Relatório copiado" : "Não consegui copiar");
       });
 
       render();

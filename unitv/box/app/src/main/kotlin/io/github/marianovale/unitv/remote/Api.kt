@@ -1,5 +1,6 @@
 package io.github.marianovale.unitv.remote
 
+import io.github.marianovale.unitv.checkup.Checkup
 import io.github.marianovale.unitv.games.Games
 import org.json.JSONArray
 import org.json.JSONException
@@ -7,11 +8,12 @@ import org.json.JSONObject
 import java.security.MessageDigest
 
 // The same HTTP API as unitv/remote/server.mjs, so the same phone page works
-// against either server, plus the games, which only the box can store. Every
-// /api call needs the per-install token.
+// against either server, plus the games, which only the box can store, and the
+// check-up of the box. Every /api call needs the per-install token.
 class Api(
     private val device: Device,
     private val games: Games,
+    private val checkup: Checkup,
     private val token: () -> String,
     private val html: () -> ByteArray,
 ) {
@@ -32,6 +34,7 @@ class Api(
         "POST /api/games/download" to { body -> games.download(body.string("id")); OK },
         "POST /api/games/remove" to { body -> games.remove(body.string("id")); OK },
         "POST /api/games/emulator" to { _ -> games.emulator.start(); OK },
+        "GET /api/checkup" to { _ -> JSONObject(checkup.run()) },
     )
 
     fun handle(method: String, path: String, headers: Map<String, String>, body: ByteArray): Response {

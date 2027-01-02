@@ -9,9 +9,14 @@ import io.github.marianovale.unitv.remote.KeyLink
 import io.github.marianovale.unitv.remote.Shell
 import io.github.marianovale.unitv.remote.ShellProcess
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import java.net.ConnectException
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.concurrent.thread
 
 // The box's own adbd, reached over its loopback address. An app cannot inject
@@ -157,6 +162,25 @@ class LocalAdb(private val keyDir: File, private val port: Int = 5555) : Shell {
         if (result is InstallResult.Failure) throw IOException(result.reason.trim())
     }
 
+    // Whether adb asks for permission before it obeys a stranger. No setting of
+    // the box tells it for sure, so this greets adb without a key and hangs up at
+    // its answer, before the TV has anything to show.
+    fun asksPermission(): Boolean = Socket().use { socket ->
+        socket.connect(InetSocketAddress("127.0.0.1", port), 3_000)
+        socket.soTimeout = 3_000
+        val greeting = "host::\u0000".toByteArray()
+        val message = ByteBuffer.allocate(24 + greeting.size).order(ByteOrder.LITTLE_ENDIAN)
+        message.putInt(CONNECT).putInt(0x01000000).putInt(4096)
+        message.putInt(greeting.size).putInt(greeting.sumOf { it.toInt() }).putInt(CONNECT.inv()).put(greeting)
+        socket.getOutputStream().write(message.array())
+        val answer = ByteArray(4).also { DataInputStream(socket.getInputStream()).readFully(it) }
+        when (val command = String(answer)) {
+            "CNXN" -> false
+            "AUTH", "STLS" -> true
+            else -> throw IOException("adb answered $command")
+        }
+    }
+
     private fun ready(): Dadb {
         dadb?.let { return it }
         throw IOException(
@@ -238,5 +262,8 @@ class LocalAdb(private val keyDir: File, private val port: Int = 5555) : Shell {
     private companion object {
         // Starting a JVM is slow on a box that is short of memory.
         const val INJECTOR_START_MS = 45_000
+
+        // "CNXN" in adb's protocol.
+        const val CONNECT = 0x4e584e43
     }
 }
