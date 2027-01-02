@@ -1450,6 +1450,7 @@ test('weather: each source\'s reply becomes the facts the TV shows', () => {
     { temp: 25, kind: 'rain', text: 'Chuva', day: true, max: 28, min: 19 });
   // What Open-Meteo leaves out stays out; no temperature means nothing to show.
   assert.deepEqual({ ...weather.parseForecast({ current: { temperature_2m: -0.4, weather_code: 42 } }) }, { temp: 0 });
+  assert.equal(weather.parseForecast({ current: { temperature_2m: 20, weather_code: 53 } }).kind, 'drizzle');
   assert.equal(weather.parseForecast({ current: {} }), null);
   assert.equal(weather.parseForecast({ error: true, reason: 'x' }), null);
   assert.deepEqual(JSON.parse(JSON.stringify(weather.parsePlaces(OPEN_METEO_PLACES))), [
@@ -1482,7 +1483,7 @@ test('weather: each source\'s reply becomes the facts the TV shows', () => {
   const metar = weather.parseMetar({ icaoId: 'SBMT', name: 'Sao Paulo/Campo de Marte Arpt, SP, BR', lat: -23.509, lon: -46.637,
     obsTime: 1798898400, temp: 26, wxString: '-RA', clouds: [{ cover: 'BKN', base: 3000 }] });
   assert.deepEqual({ ...metar, station: { ...metar.station } }, {
-    temp: 26, kind: 'rain', text: 'Chuva fraca', at: 1798898400000, source: 'metar',
+    temp: 26, kind: 'drizzle', text: 'Chuva fraca', at: 1798898400000, source: 'metar',
     station: { code: 'SBMT', name: 'Campo de Marte', latitude: -23.509, longitude: -46.637 },
   });
   assert.equal(weather.parseMetar({ icaoId: 'SBSP', lat: -23.6, lon: -46.6, obsTime: 1, temp: 20, clouds: [{ cover: 'SCT' }] }).kind, 'partly');

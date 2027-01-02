@@ -984,8 +984,40 @@
   // ---- Weather ------------------------------------------------------------
 
   // The place is chosen on the phone; the server (weather.js) fetches the
-  // forecast and pushes { place, temp, kind, text, day, max, min }. Nothing
-  // shows until there is a temperature; a failed refresh keeps the last one.
+  // weather and pushes { place, temp, kind, text, day, max, min, humidity,
+  // rain, ... }. Nothing shows until there is a temperature; a failed
+  // refresh keeps the last one.
+
+  // The Meteocons file (weather/, MIT, see weather/LICENSE) for the sky.
+  // The moon replaces the sun where the icon shows either. Light rain
+  // reaches us only as text ("Garoa", "Chuva fraca"), so the text picks
+  // the drizzle icon. An unknown kind gets no icon rather than a guess.
+  function weatherIcon(w) {
+    var night = w.day === false;
+    switch (w.kind) {
+      case 'clear': return night ? 'clear-night' : 'clear-day';
+      case 'partly': return night ? 'partly-cloudy-night' : 'partly-cloudy-day';
+      case 'cloud': return 'overcast';
+      case 'fog': return 'fog';
+      case 'drizzle': return 'drizzle';
+      case 'rain': return 'rain';
+      case 'snow': return 'snow';
+      case 'storm': return 'thunderstorms-rain';
+    }
+    return null;
+  }
+
+  // Only a new file restarts the icon's animation.
+  function setWeatherIcon(img, name) {
+    img.hidden = !name;
+    if (name && img.getAttribute('src') !== 'weather/' + name + '.svg') img.src = 'weather/' + name + '.svg';
+  }
+
+  function setLine(node, text) {
+    node.textContent = text;
+    node.hidden = !text;
+  }
+
   function showWeather(w) {
     var box = document.getElementById('weather');
     var ambient = document.getElementById('ambient-weather');
@@ -993,13 +1025,26 @@
     box.hidden = !ok;
     ambient.hidden = !ok;
     if (!ok) return;
-    var glyph = w.kind === 'clear' && w.day === false ? 'night' : (w.kind || 'cloud');
-    box.querySelector('.w-icon').innerHTML = Tiles.svg(glyph);
-    box.querySelector('.w-temp').textContent = w.temp + '°';
-    var range = typeof w.max === 'number' && typeof w.min === 'number' ? w.max + '° / ' + w.min + '°' : '';
-    box.querySelector('.w-range').textContent = range || w.text || '';
-    box.title = w.place + (w.text ? ': ' + w.text : '');
-    ambient.textContent = w.temp + '°' + (w.text ? ' · ' + w.text : '') + ' em ' + w.place;
+    var icon = weatherIcon(w);
+    var temp = w.temp + '°';
+    var range = typeof w.max === 'number' && typeof w.min === 'number'
+      ? 'máx ' + w.max + '° · mín ' + w.min + '°' : '';
+
+    // Home: icon, temperature, and the day's range (else the sky in words).
+    setWeatherIcon(box.querySelector('.w-icon'), icon);
+    box.querySelector('.w-temp').textContent = temp;
+    setLine(box.querySelector('.w-line'), range || w.text || '');
+    box.title = (w.place || '') + (w.text ? ': ' + w.text : '');
+
+    // Idle: the same, larger, with the sky in words and a few details.
+    var details = [];
+    if (w.place) details.push(w.place);
+    if (range) details.push(range);
+    if (typeof w.rain === 'number' && w.rain > 0) details.push(String(w.rain).replace('.', ',') + ' mm na última hora');
+    setWeatherIcon(ambient.querySelector('.aw-icon'), icon);
+    ambient.querySelector('.aw-temp').textContent = temp;
+    setLine(ambient.querySelector('.aw-text'), w.text || '');
+    setLine(ambient.querySelector('.aw-meta'), details.join(' · '));
   }
 
   // ---- Album --------------------------------------------------------------

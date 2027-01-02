@@ -20,11 +20,12 @@
       <div id="brand"></div>
       <div id="status">
         <span id="root-badge" hidden>sem root</span>
+        <!-- The weather (see app.js "Weather"); the icon is from weather/. -->
         <div id="weather" hidden>
-          <span class="w-icon"></span>
-          <div>
+          <img class="w-icon" alt="">
+          <div class="w-body">
             <div class="w-temp display"></div>
-            <div class="w-range"></div>
+            <div class="w-line muted"></div>
           </div>
         </div>
         <div id="clock">
@@ -83,9 +84,18 @@
   </div>
   <div id="album" class="layer"><div class="photo"></div><div class="photo"></div></div>
   <div id="ambient">
-    <div id="ambient-time" class="display"></div>
-    <div id="ambient-date"></div>
-    <div id="ambient-weather" hidden></div>
+    <div id="ambient-clock">
+      <div id="ambient-time" class="display"></div>
+      <div id="ambient-date"></div>
+    </div>
+    <div id="ambient-weather" hidden>
+      <img class="aw-icon" alt="">
+      <div class="aw-body">
+        <div class="aw-temp display"></div>
+        <div class="aw-text"></div>
+        <div class="aw-meta muted"></div>
+      </div>
+    </div>
   </div>
 
   <script src="config.js"></script>

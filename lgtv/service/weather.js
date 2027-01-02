@@ -32,14 +32,15 @@ var MAX_AGE = 2 * 60 * 60 * 1000;
 var HOUR = 60 * 60 * 1000;
 
 // WMO weather codes, as Open-Meteo documents them, in a few kinds the TV
-// has icons for.
+// has icons for: clear, partly, cloud, fog, drizzle (light rain), rain,
+// snow, storm.
 var CODES = [
   [[0], 'clear', 'Céu limpo'],
   [[1], 'clear', 'Poucas nuvens'],
   [[2], 'partly', 'Parcialmente nublado'],
   [[3], 'cloud', 'Nublado'],
   [[45, 48], 'fog', 'Neblina'],
-  [[51, 53, 55, 56, 57], 'rain', 'Garoa'],
+  [[51, 53, 55, 56, 57], 'drizzle', 'Garoa'],
   [[61, 63, 65, 66, 67], 'rain', 'Chuva'],
   [[80, 81, 82], 'rain', 'Pancadas de chuva'],
   [[71, 73, 75, 77, 85, 86], 'snow', 'Neve'],
@@ -71,7 +72,7 @@ function cptecKind(code) {
 }
 
 var KIND_TEXT = { clear: 'Céu limpo', partly: 'Parcialmente nublado', cloud: 'Nublado', fog: 'Neblina',
-  rain: 'Chuva', snow: 'Neve', storm: 'Tempestade' };
+  drizzle: 'Garoa', rain: 'Chuva', snow: 'Neve', storm: 'Tempestade' };
 
 // Brazil's states by the name Open-Meteo gives (language=pt).
 var UF = {
@@ -265,8 +266,11 @@ function parseMetar(m) {
   var text = null;
   if (/TS/.test(wx)) { kind = 'storm'; text = 'Trovoada'; }
   else if (/SN/.test(wx)) { kind = 'snow'; text = 'Neve'; }
-  else if (/DZ/.test(wx)) { kind = 'rain'; text = 'Garoa'; }
-  else if (/RA|SH/.test(wx)) { kind = 'rain'; text = /^-/.test(wx) ? 'Chuva fraca' : 'Chuva'; }
+  else if (/DZ/.test(wx)) { kind = 'drizzle'; text = 'Garoa'; }
+  else if (/RA|SH/.test(wx)) {
+    if (/^-/.test(wx)) { kind = 'drizzle'; text = 'Chuva fraca'; }
+    else { kind = 'rain'; text = 'Chuva'; }
+  }
   else if (/FG/.test(wx)) { kind = 'fog'; text = 'Neblina'; }
   else {
     var covers = (m.clouds || []).map(function (c) { return c && c.cover; }).concat([m.cover]);
@@ -459,7 +463,11 @@ function gather(place, done) {
       out.temp = degrees(measured.temp);
       var kind = measured.kind || null;
       var text = measured.text || null;
-      if (!kind && measured.rain > 0) { kind = 'rain'; text = 'Chuva'; }
+      if (!kind && measured.rain > 0) {
+        // Under 0.5 mm in the hour is light rain (the usual threshold).
+        kind = measured.rain < 0.5 ? 'drizzle' : 'rain';
+        text = measured.rain < 0.5 ? 'Chuva fraca' : 'Chuva';
+      }
       if (!kind) {
         kind = skyFromSun(measured.radiation, measured.at, measured.station.latitude, measured.station.longitude);
         text = kind ? KIND_TEXT[kind] : null;
@@ -490,7 +498,8 @@ function gather(place, done) {
     }
     // Without a sky for the hour (the sun too low for the estimate), the
     // day's forecast gives the icon, but never rain the station did not see.
-    if (!out.kind && day && day.kind && !(day.kind === 'rain' && measured && measured.rain === 0)) {
+    var wet = day && (day.kind === 'rain' || day.kind === 'drizzle' || day.kind === 'storm');
+    if (!out.kind && day && day.kind && !(wet && measured && measured.rain === 0)) {
       out.kind = day.kind;
       out.text = KIND_TEXT[day.kind];
     }

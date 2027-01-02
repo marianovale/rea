@@ -67,6 +67,7 @@
       '.tab.focused .bar { background: ' + c.text + '; }',
       '.card .live { background: ' + c.accent + '; box-shadow: 0 0 12px ' + c.glow + '; }',
       '#ambient-date { color: ' + c.muted + '; }',
+      '#status::before { background: radial-gradient(closest-side, rgba(' + shade + ', 0.62), rgba(' + shade + ', 0)); }',
       '.tile.focused .card { border-color: ' + c.text + '; box-shadow: 0 18px 50px ' + c.glow + '; }',
       '.chip { background: ' + c.accent + '; color: ' + c.onAccent + '; }'
     ].join('\n');
