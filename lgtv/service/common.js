@@ -132,6 +132,7 @@ function defaults(app) {
     idleSeconds: c.idleSeconds === undefined ? 30 : c.idleSeconds,
     idlePhotos: c.idlePhotos !== false,
     photoSeconds: c.photoSeconds || 20,
+    fixClock: c.fixClock !== false,
     wallpaper: c.background || {}
   };
 }
@@ -250,6 +251,11 @@ function validate(input, themes) {
     else errors.push('fotos no descanso inválido');
   }
 
+  if (input.fixClock !== undefined) {
+    if (typeof input.fixClock === 'boolean') out.fixClock = input.fixClock;
+    else errors.push('correção do relógio inválida');
+  }
+
   if (input.photoSeconds !== undefined) {
     var p = input.photoSeconds;
     if (typeof p === 'number' && p % 1 === 0 && p >= 5 && p <= 3600) out.photoSeconds = p;
@@ -284,6 +290,7 @@ function merge(current, change) {
   if (change.weather !== undefined) next.weather = change.weather;
   if (change.box !== undefined) next.box = change.box;
   if (change.photoSeconds !== undefined) next.photoSeconds = change.photoSeconds;
+  if (change.fixClock !== undefined) next.fixClock = change.fixClock;
   if (change.wallpaper) {
     next.wallpaper = next.wallpaper || {};
     var keys = Object.keys(change.wallpaper);

@@ -23,6 +23,7 @@
 //   GET  /api/places?q=…   places for the weather, by name           (code)
 //   GET  /api/remote       the phone remote's connection (ssap.js)   (code)
 //   POST /api/remote       { button } | { text, replace } | { erase } | { enter }  (code)
+//   GET  /api/clock        the LG clock fix's state (clock.js)       (code)
 //   GET  /api/update       installed version and update progress     (code)
 //   POST /api/update       update from GitHub (update.js)            (code)
 //
@@ -36,6 +37,7 @@ var update = require('./update');
 var album = require('./album');
 var weather = require('./weather');
 var ssap = require('./ssap');
+var clock = require('./clock');
 
 var MAX_BODY = 64 * 1024;
 var PHONE_DIR = path.join(__dirname, 'phone');
@@ -152,6 +154,7 @@ function saveChange(req, res) {
     common.writeSettings(next);
     broadcast(next);
     weather.use(next.weather);
+    if (checked.settings.fixClock !== undefined) clock.apply(next.fixClock !== false);
     sendJson(res, 200, { settings: next });
   }));
 }
@@ -305,6 +308,7 @@ function events(req, res) {
   res.write('event: photos\ndata: ' + JSON.stringify(album.list()) + '\n\n');
   res.write('event: weather\ndata: ' + JSON.stringify(weather.current()) + '\n\n');
   res.write('event: remote\ndata: ' + JSON.stringify(ssap.status()) + '\n\n');
+  res.write('event: clock\ndata: ' + JSON.stringify(clock.status()) + '\n\n');
   listeners.push(res);
   // A comment every 25 s keeps idle connections from being dropped.
   var ping = setInterval(function () { res.write(': ping\n\n'); }, 25000);
@@ -357,6 +361,7 @@ function handle(req, res) {
     if (req.method === 'GET') { sendJson(res, 200, ssap.status()); return; }
     if (req.method === 'POST') { remote(req, res); return; }
   }
+  if (req.method === 'GET' && route === '/api/clock') { sendJson(res, 200, clock.status()); return; }
   if (req.method === 'GET' && route === '/api/weather') { sendJson(res, 200, { weather: weather.current() }); return; }
   if (req.method === 'GET' && route === '/api/places') {
     weather.search(parsed.query.q, guard(res, function (err, places) {
@@ -418,6 +423,14 @@ if (require.main === module) {
   update.watch(function (s) { push('update', s); });
   weather.watch(function (w) { push('weather', w); });
   ssap.watch(function (s) { push('remote', s); });
+  clock.watch(function (c) { push('clock', c); });
+  // The LG clock fix, once the system has settled and then every hour (the
+  // LG menu or a broadcast can set the zone back).
+  function fixClock() { clock.apply(common.readSettings().settings.fixClock !== false); }
+  setTimeout(function () {
+    fixClock();
+    setInterval(fixClock, 60 * 60 * 1000);
+  }, process.env.MINHA_TV_CLOCK_DELAY !== undefined ? Number(process.env.MINHA_TV_CLOCK_DELAY) : 60 * 1000);
   weather.use(common.readSettings().settings.weather);
   // A look at GitHub a little after start and then once a day, so the TV and
   // the phone can say a new version is there. Installing waits for OK.

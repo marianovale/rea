@@ -64,6 +64,7 @@
       idleSeconds: s.idleSeconds !== undefined ? s.idleSeconds : d.idleSeconds,
       idlePhotos: s.idlePhotos !== undefined ? s.idlePhotos : d.idlePhotos,
       photoSeconds: s.photoSeconds !== undefined ? s.photoSeconds : d.photoSeconds,
+      fixClock: s.fixClock !== undefined ? s.fixClock : d.fixClock !== false,
       wallpaper: wallpaper
     };
   }
@@ -706,6 +707,16 @@
     };
   }
 
+  // ---- The LG clock fix (clock.js on the TV) ------------------------------
+
+  function renderClock(eff) {
+    chips($('clock-fix'), [[true, 'Corrigir'], [false, 'Como a LG deixou']], eff.fixClock,
+      function (on) { save({ fixClock: on }); });
+    var c = state.clock;
+    $('clock-status').textContent = c && c.message ? c.message : '';
+    $('clock-status').className = 'hint' + (c && c.state === 'failed' ? ' bad-text' : '');
+  }
+
   function render() {
     renderWeather();
     renderBox();
@@ -715,6 +726,7 @@
     renderFavorites(eff);
     renderIdle(eff);
     renderPhotos(eff);
+    renderClock(eff);
   }
 
   var UPDATE_BUSY = { checking: true, downloading: true, installing: true, restarting: true };
@@ -755,6 +767,10 @@
       status('conectado', 'ok');
     });
     source.addEventListener('remote', function (e) { renderRemote(JSON.parse(e.data)); });
+    source.addEventListener('clock', function (e) {
+      state.clock = JSON.parse(e.data);
+      if (state.settings) renderClock(effective());
+    });
     source.addEventListener('weather', function (e) {
       state.weather = JSON.parse(e.data);
       renderWeather();

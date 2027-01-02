@@ -172,6 +172,21 @@ Aceite com o controle da LG; das próximas vezes ela não pergunta mais. Se
 aparecer o aviso de **LG Connect Apps**, ligue essa opção nas configurações de
 rede da TV.
 
+### Relógio da LG
+
+A TV (webOS 4) ainda aplica o horário de verão que o Brasil acabou em 2019: de
+novembro a fevereiro, os menus, o guia e os apps da LG mostram uma hora a mais.
+A Minha TV corrige isso sozinha, e a seção **Relógio da LG** da página do
+celular mostra o resultado:
+
+- ela troca o fuso da TV por um da própria lista da LG com o mesmo horário e
+  sem horário de verão: **São Paulo → Belém** (UTC−3); Campo Grande e Cuiabá →
+  Manaus (UTC−4). No menu da LG o fuso passa a aparecer como Belém;
+- confere de novo a cada hora, caso o menu ou a transmissão ponham o fuso de
+  volta;
+- **Como a LG deixou** desfaz: o fuso volta para o que estava antes (ele fica
+  guardado em `/var/lib/webosbrew/minha-tv/clock.json`).
+
 ### Atualizar sem computador
 
 Dá para atualizar de dois lugares:
@@ -495,6 +510,11 @@ encaminhado, para trazer isso para a Minha TV sem mexer na tela original.
   busca a previsão e passa adiante só o que a TV mostra (temperatura, tipo de
   tempo pelo código WMO, máxima e mínima). Se uma busca falhar, a TV continua
   mostrando a última.
+- O relógio da LG é `service/clock.js`. Ele lê e troca a preferência
+  `timeZone` do serviço de sistema (`com.palm.systemservice`), que é a dona do
+  `/etc/localtime`, com a entrada da própria lista da TV
+  (`/usr/palm/ext-timezones.json`), e confere com `getSystemTime` que a TV
+  passou a usar o novo fuso.
 - O controle pelo celular é `service/ssap.js`. Ele fala com a API que o webOS
   abre para apps de controle remoto (a mesma do app da LG para celular): uma
   WebSocket na porta 3000 da própria TV. Na primeira conexão ele se apresenta

@@ -76,7 +76,7 @@ test('the ipk has the webOS layout for the app, its root service and packageinfo
 
     const service = `./usr/palm/services/${serviceId}/`;
     assert.ok(serviceId.startsWith(appId + '.'));
-    for (const file of ['service.js', 'server.js', 'update.js', 'net.js', 'album.js', 'weather.js', 'ssap.js', 'ssap-pairing.json', 'ssap-pairing.LICENSE', 'certs.pem']) {
+    for (const file of ['service.js', 'server.js', 'update.js', 'net.js', 'album.js', 'weather.js', 'ssap.js', 'clock.js', 'ssap-pairing.json', 'ssap-pairing.LICENSE', 'certs.pem']) {
       assert.ok(data.has(service + file), file);
     }
     // The updater installs the boot script from the package.
@@ -1201,7 +1201,7 @@ async function updateFixture({ corrupt = false } = {}) {
 
 async function waitFor(check, ms = 5000) {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) {
-    if (check()) return;
+    if (await check()) return;
   }
   assert.fail('timed out');
 }
@@ -1578,6 +1578,89 @@ test('remote: a refused prompt or a TV without LG Connect Apps gets a reason', a
     const off = await s.call('/api/remote', { method: 'POST', body: { button: 'UP' } });
     assert.equal(off.status, 502);
     assert.match((await off.json()).error, /LG Connect Apps/);
+  } finally {
+    s.stop();
+  }
+});
+
+// A luna-send that keeps the time zone preference in a file, like the
+// system service does, and answers getSystemTime from it.
+function zoneLuna(dir, { refuse = false } = {}) {
+  return `#!/bin/sh
+Z=${join(dir, 'zone.json')}
+case "$3" in
+  *getPreferences) printf '{"returnValue":true,"timeZone":%s}' "$(cat "$Z")" ;;
+  *setPreferences)
+    ${refuse ? `echo '{"returnValue":false,"errorText":"denied"}'` : `node -e 'process.stdout.write(JSON.stringify(JSON.parse(process.argv[1]).timeZone))' "$4" > "$Z"; echo '{"returnValue":true}'`} ;;
+  *getSystemTime) node -e 'const z=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(JSON.stringify({returnValue:true,timezone:z.ZoneID}))' "$Z" ;;
+esac
+`;
+}
+
+const SAO_PAULO = { offsetFromUTC: -180, City: 'São Paulo', supportsDST: 1, CountryCode: 'BR', Description: 'Brasilia Time', Country: 'Brazil', ZoneID: 'America/Sao_Paulo', preferred: true };
+const BELEM = { City: 'Belém', Description: 'Brasilia Time', CountryCode: 'BR', Country: 'Brazil', supportsDST: 0, ZoneID: 'America/Belem', offsetFromUTC: -180 };
+
+function zonesFile(dir, list = [SAO_PAULO, BELEM]) {
+  const file = join(dir, 'ext-timezones.json');
+  writeFileSync(file, JSON.stringify({ syszones: [], timeZone: list }));
+  return file;
+}
+
+test('clock: São Paulo becomes the TV\'s own Belém entry, and turning it off puts São Paulo back', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lgtv-server-'));
+  writeFileSync(join(dir, 'zone.json'), JSON.stringify(SAO_PAULO));
+  const env = { MINHA_TV_CLOCK_DELAY: '0', MINHA_TV_ZONES_FILE: zonesFile(dir) };
+  let s = await startPhoneServer({ dir, env, lunaSend: zoneLuna(dir) });
+  try {
+    await waitFor(async () => (await (await s.call('/api/clock')).json()).state === 'fixed');
+    const fixed = await (await s.call('/api/clock')).json();
+    assert.equal(fixed.zone, 'America/Belem');
+    assert.equal(fixed.original, 'America/Sao_Paulo');
+    assert.match(fixed.message, /Belém.*São Paulo/);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'zone.json'), 'utf8')), BELEM);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'data', 'clock.json'), 'utf8')).original, SAO_PAULO);
+
+    // A restart finds its own change and leaves it.
+    s.stop({ keep: true });
+    s = await startPhoneServer({ dir, env, lunaSend: zoneLuna(dir) });
+    await waitFor(async () => (await (await s.call('/api/clock')).json()).state === 'fixed');
+
+    assert.equal((await s.call('/api/settings', { method: 'POST', body: { fixClock: false } })).status, 200);
+    await waitFor(async () => (await (await s.call('/api/clock')).json()).state === 'off');
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'zone.json'), 'utf8')), SAO_PAULO);
+    assert.equal(existsSync(join(dir, 'data', 'clock.json')), false);
+    assert.equal((await s.call('/api/settings', { method: 'POST', body: { fixClock: 'sim' } })).status, 400);
+  } finally {
+    s.stop();
+  }
+});
+
+test('clock: another zone is left alone, and a refused change gets a reason', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lgtv-server-'));
+  const lisbon = { City: 'Lisbon', ZoneID: 'Europe/Lisbon', supportsDST: 1, offsetFromUTC: 0 };
+  writeFileSync(join(dir, 'zone.json'), JSON.stringify(lisbon));
+  let s = await startPhoneServer({ dir, env: { MINHA_TV_CLOCK_DELAY: '0', MINHA_TV_ZONES_FILE: zonesFile(dir) }, lunaSend: zoneLuna(dir) });
+  try {
+    await waitFor(async () => (await (await s.call('/api/clock')).json()).state === 'not-needed');
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'zone.json'), 'utf8')), lisbon);
+  } finally {
+    s.stop({ keep: true });
+  }
+  writeFileSync(join(dir, 'zone.json'), JSON.stringify(SAO_PAULO));
+  s = await startPhoneServer({ dir, env: { MINHA_TV_CLOCK_DELAY: '0', MINHA_TV_ZONES_FILE: zonesFile(dir) }, lunaSend: zoneLuna(dir, { refuse: true }) });
+  try {
+    await waitFor(async () => (await (await s.call('/api/clock')).json()).state === 'failed');
+    assert.match((await (await s.call('/api/clock')).json()).message, /denied/);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'zone.json'), 'utf8')), SAO_PAULO);
+  } finally {
+    s.stop({ keep: true });
+  }
+  // A TV list without the replacement zone changes nothing.
+  s = await startPhoneServer({ dir, env: { MINHA_TV_CLOCK_DELAY: '0', MINHA_TV_ZONES_FILE: zonesFile(dir, [SAO_PAULO]) }, lunaSend: zoneLuna(dir) });
+  try {
+    await waitFor(async () => (await (await s.call('/api/clock')).json()).state === 'failed');
+    assert.match((await (await s.call('/api/clock')).json()).message, /não tem America\/Belem/);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'zone.json'), 'utf8')), SAO_PAULO);
   } finally {
     s.stop();
   }
