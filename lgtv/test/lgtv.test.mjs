@@ -1,15 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { get as httpGet } from 'node:http';
+import { get as httpGet, createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync, inflateSync } from 'node:zlib';
 import { runInNewContext } from 'node:vm';
-import { buildIpk, iconPng, hasAudioTrack } from '../build.mjs';
+import { buildIpk, writeRelease, iconPng, hasAudioTrack } from '../build.mjs';
+import { createHash } from 'node:crypto';
 
 // Loaded as the TV browser loads it: a classic script defining a global.
 const browser = {};
@@ -65,7 +66,7 @@ test('the ipk has the webOS layout for the app, its root service and packageinfo
 
     const data = readTarGz(members[2].data);
     const app = `./usr/palm/applications/${appId}/`;
-    for (const file of ['appinfo.json', 'index.html', 'app.js', 'nav.js', 'tiles.js', 'theme.js', 'custom.js', 'config.js', 'style.css',
+    for (const file of ['appinfo.json', 'index.html', 'app.js', 'nav.js', 'tiles.js', 'theme.js', 'custom.js', 'qr.js', 'clock.js', 'config.js', 'style.css',
       'themes/diablo4/theme.js', 'themes/noite/theme.js', 'icon.png', 'largeIcon.png']) {
       assert.ok(data.has(app + file), `missing ${file}`);
     }
@@ -75,6 +76,9 @@ test('the ipk has the webOS layout for the app, its root service and packageinfo
     const service = `./usr/palm/services/${serviceId}/`;
     assert.ok(serviceId.startsWith(appId + '.'));
     assert.ok(data.has(service + 'service.js'));
+    assert.ok(data.has(service + 'update.js'));
+    // The updater installs the boot script from the package.
+    assert.deepEqual(data.get(service + 'autostart.sh'), readFileSync(new URL('../tv/autostart.sh', import.meta.url)));
     assert.equal(JSON.parse(data.get(service + 'services.json')).services[0].name, serviceId);
 
     const info = JSON.parse(data.get(`./usr/palm/packages/${appId}/packageinfo.json`));
@@ -591,10 +595,9 @@ test('phone settings: the access code is created once, readable only by its owne
 });
 
 // Starts the real server against a fake luna-send; returns helpers to call it.
-async function startPhoneServer() {
-  const dir = mkdtempSync(join(tmpdir(), 'lgtv-server-'));
-  mkdirSync(join(dir, 'bin'));
-  writeFileSync(join(dir, 'bin', 'luna-send'), `#!/bin/sh
+async function startPhoneServer({ dir = mkdtempSync(join(tmpdir(), 'lgtv-server-')), lunaSend, env = {} } = {}) {
+  mkdirSync(join(dir, 'bin'), { recursive: true });
+  writeFileSync(join(dir, 'bin', 'luna-send'), lunaSend || `#!/bin/sh
 case "$3" in
   *listLaunchPoints) echo '${JSON.stringify({ returnValue: true, launchPoints: [
     { id: 'netflix', title: 'Netflix' }, { id: 'youtube.leanback.v4', title: 'YouTube' },
@@ -610,6 +613,7 @@ esac
       MINHA_TV_DATA_DIR: join(dir, 'data'),
       MINHA_TV_APP_DIR: APP_DIR_IN_REPO,
       MINHA_TV_PORT: '0',
+      ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -633,12 +637,12 @@ esac
       headers: { ...(token ? { 'X-Token': token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)),
     }),
-    stop: () => { child.kill(); rmSync(dir, { recursive: true, force: true }); },
+    stop: ({ keep = false } = {}) => { child.kill(); if (!keep) rmSync(dir, { recursive: true, force: true }); },
   };
 }
 
-// Reads Server-Sent Events from the server until `want` returns true.
-function readEvents(url, want) {
+// Reads Server-Sent Events of one kind until `want` returns true.
+function readEvents(url, want, kind = 'settings', timeout = 5000) {
   return new Promise((resolve, reject) => {
     const req = httpGet(url, (res) => {
       let buffer = '';
@@ -651,7 +655,7 @@ function readEvents(url, want) {
           const frame = buffer.slice(0, at);
           buffer = buffer.slice(at + 2);
           const data = /^data: (.*)$/m.exec(frame);
-          if (/^event: settings$/m.test(frame) && data) {
+          if (new RegExp(`^event: ${kind}$`, 'm').test(frame) && data) {
             seen.push(JSON.parse(data[1]));
             if (want(seen)) { req.destroy(); resolve(seen); }
           }
@@ -659,7 +663,7 @@ function readEvents(url, want) {
       });
     });
     req.on('error', (e) => { if (e.code !== 'ECONNRESET') reject(e); });
-    setTimeout(() => { req.destroy(); reject(new Error('no event')); }, 5000);
+    setTimeout(() => { req.destroy(); reject(new Error('no event')); }, timeout);
   });
 }
 
@@ -888,5 +892,314 @@ test('phone server: create a theme, upload, serve with byte ranges, delete', asy
     assert.deepEqual((await (await s.call('/api/themes')).json()).themes, []);
   } finally {
     s.stop();
+  }
+});
+
+// QR modules from python-qrcode (error level M, byte mode, same mask), one
+// hex number per row. The encoder was also compared with it for versions
+// 1–40 and its codes decoded with OpenCV; these keep that result.
+const QR_REFERENCE = [
+  { text: 'http://192.168.15.19:8787/#t=0123456789abcdef01234567', version: 4, mask: 2, rows: [
+    '1fc842f7f', '104b38541', '175672a5d', '175b0715d', '175d7e65d', '105504841', '1fd55557f', '1917800',
+    '17ce9d07c', 'abcabef', '450e9854', '906bc99f', '1cc873198', 'a12666f', '262b9526', '5ab618b4', '15dfd039',
+    '79e92fef', '46775914', '83b00e9d', '1b7665398', '113dbae6d', '13cac485e', '17a3d5f86', '14e04d1fa', '14cad17',
+    '1fccf8354', '105a1f916', '1757931f8', '1751e6c3f', '1757b9de0', '104a22c34', '1fdd2c37a',
+  ] },
+  { text: 'http://192.168.100.200:8787/#t=ffffffffffffffffffffffff&theme=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', version: 9, mask: 2, rows: [
+    '1fcb3cade8a47f', '104e060436f641', '175695ee31525d', '175c84234e0d5d', '1750cfffc82c5d', '105df4d19e7c41',
+    '1fd5555555557f', '1f84912e9100', '17cc8f1f4b4f7c', 'b25d041e1a689', '4c05cec8478c4', '19a590babe7d2a',
+    '1b515d1f2b03f7', '1ba24d4581be15', '3e798e054c0c0', '102a48baf851ea', 'df0501fa325bf', '17b6a74748be15',
+    'ede788293c940', '8bac739d852ea', '777538ded07bf', '93dfe3469ac15', '17d5d432a5fa40', 'c9eb1d831d0ca',
+    '1dfaa43f4d47ff', '11521d1d12f1b', '15269d594fb50', 'd17ee910e951b', '1df5673f7b41fc', '4bcc76ed1a4bb',
+    '1be7e7d1b47304', '98bd9987e7f7b', '19689122eb0066', '61e1b6b41bc55', '1a4a49d9d4c390', '9a932903453da',
+    '25d57226f242f', '2a71e6f448cf5', '1265ac559bea10', '189da6d09a53ca', '1cdeea7ae904ef', '12be07afc9afb5',
+    '1bcabec795f910', 'c10588232124a', '247a13f4b85ff', '1b6e51c12f1b', '1fcbc5958cfb50', '105b23312e9b1b',
+    '1750dfbf4b43fc', '175b5709e1a7eb', '175f1aec847ab7', '104aae66be7c1a', '1fd257b12b0144',
+  ] },
+];
+
+test('the phone link QR code matches a reference encoder, module for module', () => {
+  const browser = {};
+  runInNewContext(readFileSync(new URL('../app/qr.js', import.meta.url), 'utf8'), browser);
+  for (const ref of QR_REFERENCE) {
+    const code = browser.QR.encode(ref.text, { mask: ref.mask });
+    assert.equal(code.version, ref.version);
+    const rows = Array.from(code.dark, (row) => BigInt('0b' + Array.from(row, (d) => (d ? '1' : '0')).join('')).toString(16));
+    assert.deepEqual(rows, ref.rows, `version ${ref.version}`);
+  }
+  // Without a forced mask one is chosen by penalty; the TV draws it as SVG
+  // with a white quiet zone of four modules.
+  const auto = browser.QR.encode(QR_REFERENCE[0].text);
+  assert.equal(auto.size, 33);
+  assert.ok(auto.mask >= 0 && auto.mask < 8);
+  assert.match(browser.QR.svg(QR_REFERENCE[0].text, 6), /^<svg [^>]*viewBox="0 0 41 41" width="246" height="246"/);
+  assert.equal(browser.QR.encode('x'.repeat(3000)), null); // over version 40
+});
+
+test('clock: the TV\'s zone, without the daylight saving Brazil abolished in 2019', () => {
+  const browser = {};
+  runInNewContext(readFileSync(new URL('../app/clock.js', import.meta.url), 'utf8'), browser);
+  const { offsetFrom, parts } = browser.TvClock;
+  // São Paulo, 28 Nov 2026 22:30 (UTC−3, no daylight saving since 2019): an
+  // engine with the old rules would say 23:30. getSystemTime gives UTC
+  // seconds and the same moment as local wall time.
+  const utc = Date.UTC(2026, 10, 29, 1, 30, 7) / 1000;
+  const answer = { returnValue: true, utc, localtime: { year: 2026, month: 11, day: 28, hour: 22, minute: 30, second: 7 } };
+  assert.equal(offsetFrom(answer), -3 * 3600000);
+  assert.deepEqual({ ...parts(utc * 1000, offsetFrom(answer)) }, { hours: 22, minutes: 30, weekday: 6, day: 28, month: 10 });
+  // A second ticking over between the two fields still gives whole minutes.
+  assert.equal(offsetFrom({ ...answer, localtime: { ...answer.localtime, second: 8 } }), -3 * 3600000);
+  // Half-hour zones and milliseconds are fine.
+  assert.equal(offsetFrom({ returnValue: true, utc: utc * 1000, localtime: { year: 2026, month: 11, day: 29, hour: 7, minute: 0 } }), 5.5 * 3600000);
+  // The owner's UM7520 (webOS 4.10) on 28 Nov 2026 at 19:18 in São Paulo:
+  // its own zone data still applies daylight saving and says 20:18 (UTC−2).
+  const real = {
+    timezone: 'America/Sao_Paulo', returnValue: true, utc: 1795904315,
+    localtime: { month: 11, day: 28, hour: 20, minute: 18, year: 2026, second: 35 },
+    timeValid: true, TZ: '-02', systemTimeSource: 'sdp', offset: -120, isDST: true,
+  };
+  assert.equal(offsetFrom(real), -3 * 3600000);
+  assert.deepEqual({ ...parts(real.utc * 1000, offsetFrom(real)) }, { hours: 19, minutes: 18, weekday: 6, day: 28, month: 10 });
+  // Only known abolished rules are undone: before 2019, or another zone.
+  const before = Date.UTC(2018, 10, 28, 22, 18, 35) / 1000;
+  assert.equal(offsetFrom({ ...real, utc: before, localtime: { ...real.localtime, year: 2018 } }), -2 * 3600000);
+  assert.equal(offsetFrom({ ...real, timezone: 'America/Santiago' }), -2 * 3600000);
+  // Answers that cannot be trusted keep the engine's own time.
+  assert.equal(offsetFrom({ returnValue: false }), null);
+  assert.equal(offsetFrom({ returnValue: true, utc }), null);
+  assert.equal(offsetFrom({ ...answer, localtime: { ...answer.localtime, month: 10 } }), null); // a month off
+  const engine = new Date(utc * 1000);
+  assert.equal(parts(utc * 1000, null).hours, engine.getHours());
+});
+
+// ---- Updating from GitHub on the TV -----------------------------------------
+
+const updateModule = () => requireCjs('../service/update.js');
+
+// Follows the server's update events; resolves once the stream is open
+// (its first frame has arrived), so no later event is missed.
+function followUpdates(s) {
+  return new Promise((resolve, reject) => {
+    const seen = [];
+    const waiting = [];
+    const req = httpGet(`${s.base}/api/events?t=${s.code}`, (res) => {
+      let buffer = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => {
+        buffer += chunk;
+        let at;
+        while ((at = buffer.indexOf('\n\n')) >= 0) {
+          const frame = buffer.slice(0, at);
+          buffer = buffer.slice(at + 2);
+          const data = /^data: (.*)$/m.exec(frame);
+          if (!/^event: update$/m.test(frame) || !data) continue;
+          seen.push(JSON.parse(data[1]));
+          if (seen.length === 1) resolve(api);
+          for (const w of waiting.splice(0)) if (!w(seen)) waiting.push(w);
+        }
+      });
+    });
+    req.on('error', (e) => { if (e.code !== 'ECONNRESET') reject(e); });
+    const api = {
+      seen,
+      until: (want, ms = 15000) => new Promise((done, fail) => {
+        const timer = setTimeout(() => fail(new Error(`no such update event: ${JSON.stringify(seen)}`)), ms);
+        const check = (list) => { if (!want(list[list.length - 1])) return false; clearTimeout(timer); done(list); return true; };
+        if (!check(seen)) waiting.push(check);
+      }),
+      close: () => req.destroy(),
+    };
+  });
+}
+
+test('update: only a newer x.y.z counts, and version.json is checked', () => {
+  const { newer, parseInfo } = updateModule();
+  assert.equal(newer('1.14.0', '1.13.2'), true);
+  assert.equal(newer('1.13.10', '1.13.9'), true);
+  assert.equal(newer('2.0.0', '10.0.0'), false);
+  assert.equal(newer('1.13.2', '1.13.2'), false);
+  assert.equal(newer('1.14', '1.13.2'), false);
+  const good = { version: '1.14.0', size: 10, sha256: 'a'.repeat(64), appFiles: ['appinfo.json', 'themes/noite/theme.js'] };
+  assert.deepEqual(parseInfo(JSON.stringify(good)).info, good);
+  for (const bad of ['{', 'null', { ...good, version: 'v1' }, { ...good, sha256: 'x' }, { ...good, size: 0 },
+    { ...good, size: 1e9 }, { ...good, appFiles: [] }, { ...good, appFiles: ['../etc/passwd'] }]) {
+    assert.ok(parseInfo(typeof bad === 'string' ? bad : JSON.stringify(bad)).error, JSON.stringify(bad));
+  }
+});
+
+test('update: files the package lacks are set aside and put back; kept while the app is missing', () => {
+  const { setAside, putBack } = updateModule();
+  const dir = mkdtempSync(join(tmpdir(), 'lgtv-keep-'));
+  try {
+    const app = join(dir, 'app');
+    const keep = join(dir, 'keep');
+    mkdirSync(join(app, 'themes', 'duna'), { recursive: true });
+    writeFileSync(join(app, 'appinfo.json'), '{}');
+    writeFileSync(join(app, 'themes', 'duna', 'theme.js'), 'old');
+    writeFileSync(join(app, 'themes', 'duna', 'fundo.mp4'), 'video');
+    assert.deepEqual(setAside(app, keep, ['appinfo.json', 'themes/duna/theme.js']), ['themes/duna/fundo.mp4']);
+    assert.equal(existsSync(join(app, 'themes', 'duna', 'fundo.mp4')), false);
+
+    rmSync(app, { recursive: true }); // the installer removed the app and failed
+    assert.equal(putBack(app, keep), null);
+    assert.equal(readFileSync(join(keep, 'themes', 'duna', 'fundo.mp4'), 'utf8'), 'video');
+
+    mkdirSync(join(app, 'themes', 'duna'), { recursive: true });
+    writeFileSync(join(app, 'appinfo.json'), '{}');
+    assert.equal(putBack(app, keep), 1);
+    assert.equal(readFileSync(join(app, 'themes', 'duna', 'fundo.mp4'), 'utf8'), 'video');
+    assert.equal(existsSync(keep), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A fake appInstallService: like the real one, it replaces the whole app
+// with the package's files, so local backgrounds would be lost.
+const FAKE_INSTALLER = `#!${process.execPath}
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+const [, uri, payload] = process.argv.slice(2);
+fs.appendFileSync(process.env.FAKE_LUNA_LOG, uri + ' ' + (payload || '') + '\\n');
+if (uri.endsWith('/dev/install')) {
+  const ipk = fs.readFileSync(JSON.parse(payload).ipkUrl);
+  let data;
+  for (let at = 8; at < ipk.length;) {
+    const size = parseInt(ipk.toString('ascii', at + 48, at + 58), 10);
+    if (ipk.toString('ascii', at, at + 16).startsWith('data.tar.gz')) data = ipk.subarray(at + 60, at + 60 + size);
+    at += 60 + size + (size % 2);
+  }
+  const tar = zlib.gunzipSync(data);
+  const app = process.env.MINHA_TV_APP_DIR;
+  const prefix = './usr/palm/applications/io.github.marianovale.lgtv/';
+  fs.rmSync(app, { recursive: true, force: true });
+  for (let at = 0; at + 512 <= tar.length;) {
+    const h = tar.subarray(at, at + 512);
+    if (h.every((b) => b === 0)) break;
+    const name = h.toString('utf8', 0, 100).replace(/\\0.*$/s, '');
+    const size = parseInt(h.toString('ascii', 124, 136), 8);
+    if (name.startsWith(prefix) && !name.endsWith('/')) {
+      const out = path.join(app, name.slice(prefix.length));
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      fs.writeFileSync(out, tar.subarray(at + 512, at + 512 + size));
+    }
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
+  console.log('{"returnValue": true, "subscribed": true}');
+  console.log('{"details": {"state": "installing"}}');
+  console.log('{"details": {"state": "installed"}}');
+  setTimeout(() => {}, 60000); // luna-send -i keeps listening until killed
+}
+`;
+
+// The release as GitHub serves it: each download redirects to a file host.
+async function startRelease(files) {
+  const server = createServer((req, res) => {
+    const name = req.url.replace(/^\/releases\/download\/lgtv-latest\//, '');
+    if (name !== req.url) {
+      res.writeHead(302, { Location: `http://127.0.0.1:${server.address().port}/assets/${name}` });
+      res.end();
+      return;
+    }
+    const body = files[req.url.replace(/^\/assets\//, '')];
+    res.writeHead(body ? 200 : 404);
+    res.end(body);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { url: `http://127.0.0.1:${server.address().port}/releases/download/lgtv-latest/`, close: () => server.close() };
+}
+
+// An installed Minha TV (an older version, with a local background) and a
+// release of the current one.
+async function updateFixture({ corrupt = false } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'lgtv-update-'));
+  const app = join(dir, 'app');
+  cpSync(APP_DIR_IN_REPO, app, { recursive: true });
+  const appinfo = JSON.parse(readFileSync(join(app, 'appinfo.json'), 'utf8'));
+  writeFileSync(join(app, 'appinfo.json'), JSON.stringify({ ...appinfo, version: '1.13.2' }));
+  writeFileSync(join(app, 'themes', 'diablo4', 'teste-fundo.mp4'), 'my background');
+
+  const build = buildIpk({ outDir: join(dir, 'dist'), mtime: 1700000000 });
+  const info = writeRelease(build, join(dir, 'release'));
+  const ipk = readFileSync(join(dir, 'release', 'minha-tv.ipk'));
+  if (corrupt) ipk[ipk.length - 1] ^= 1;
+  const release = await startRelease({ 'version.json': readFileSync(join(dir, 'release', 'version.json')), 'minha-tv.ipk': ipk });
+
+  writeFileSync(join(dir, 'elevate'), `#!/bin/sh\necho "$@" >> '${join(dir, 'elevated')}'\n`);
+  chmodSync(join(dir, 'elevate'), 0o755);
+  writeFileSync(join(dir, 'initd'), `#!/bin/sh\necho restarted > '${join(dir, 'restarted')}'\n`);
+  const env = {
+    MINHA_TV_APP_DIR: app,
+    MINHA_TV_RELEASE: release.url,
+    MINHA_TV_ELEVATE: join(dir, 'elevate'),
+    MINHA_TV_INITD: join(dir, 'initd'),
+    FAKE_LUNA_LOG: join(dir, 'luna.log'),
+  };
+  return { dir, app, info, release, env, version: appinfo.version };
+}
+
+async function waitFor(check, ms = 5000) {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) {
+    if (check()) return;
+  }
+  assert.fail('timed out');
+}
+
+test('update: from the phone, the TV installs the release, keeps its backgrounds, gets root and restarts', async () => {
+  const f = await updateFixture();
+  let s = await startPhoneServer({ dir: f.dir, lunaSend: FAKE_INSTALLER, env: f.env });
+  try {
+    assert.deepEqual(await (await s.call('/api/update')).json(), { state: 'idle', message: '', installed: '1.13.2' });
+    const events = await followUpdates(s);
+    const started = await s.call('/api/update', { method: 'POST' });
+    assert.equal(started.status, 202);
+    assert.equal((await s.call('/api/update', { method: 'POST' })).status, 409); // one at a time
+    const seen = (await events.until((e) => ['restarting', 'failed'].includes(e.state))).map((e) => e.state);
+    events.close();
+    assert.deepEqual(seen, ['idle', 'checking', 'downloading', 'installing', 'restarting']);
+
+    assert.equal(JSON.parse(readFileSync(join(f.app, 'appinfo.json'), 'utf8')).version, f.version);
+    assert.equal(readFileSync(join(f.app, 'themes', 'diablo4', 'teste-fundo.mp4'), 'utf8'), 'my background');
+    assert.equal(existsSync(join(f.dir, 'data', 'update-keep')), false);
+    assert.equal(existsSync(join(f.dir, 'data', 'update.ipk')), false);
+    assert.equal(readFileSync(join(f.dir, 'elevated'), 'utf8').trim(), 'io.github.marianovale.lgtv.service');
+    assert.match(readFileSync(join(f.dir, 'luna.log'), 'utf8'), /dev\/install .*"ipkUrl":"[^"]*update\.ipk"/);
+    await waitFor(() => existsSync(join(f.dir, 'restarted')));
+
+    // The restarted server tells the phone how it went; a second try finds nothing newer.
+    s.stop({ keep: true });
+    s = await startPhoneServer({ dir: f.dir, lunaSend: FAKE_INSTALLER, env: f.env });
+    const after = await (await s.call('/api/update')).json();
+    assert.equal(after.state, 'updated');
+    assert.equal(after.installed, f.version);
+    assert.match(after.message, new RegExp(`1\\.13\\.2 para a ${f.version.replace(/\./g, '\\.')}`));
+    const events2 = await followUpdates(s);
+    assert.equal((await s.call('/api/update', { method: 'POST' })).status, 202);
+    const again = await events2.until((e) => e.state === 'current' || e.state === 'failed');
+    events2.close();
+    assert.match(again.pop().message, /mais nova/);
+  } finally {
+    s.stop();
+    f.release.close();
+  }
+});
+
+test('update: a package that does not match version.json is never installed', async () => {
+  const f = await updateFixture({ corrupt: true });
+  const s = await startPhoneServer({ dir: f.dir, lunaSend: FAKE_INSTALLER, env: f.env });
+  try {
+    const events = await followUpdates(s);
+    assert.equal((await s.call('/api/update', { method: 'POST' })).status, 202);
+    const failed = (await events.until((e) => e.state === 'failed' || e.state === 'restarting')).pop();
+    events.close();
+    assert.match(failed.message, /SHA-256/);
+    assert.equal(failed.installed, '1.13.2');
+    assert.equal(existsSync(join(f.dir, 'luna.log')) && /dev\/install/.test(readFileSync(join(f.dir, 'luna.log'), 'utf8')), false);
+    assert.equal(readFileSync(join(f.app, 'themes', 'diablo4', 'teste-fundo.mp4'), 'utf8'), 'my background');
+    assert.equal(existsSync(join(f.dir, 'data', 'update.ipk')), false);
+  } finally {
+    s.stop();
+    f.release.close();
   }
 });

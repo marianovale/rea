@@ -14,6 +14,8 @@
 //   POST /api/themes/ID/media/FILE     { fit: 'fill' | 'fit' }       (code)
 //   DELETE /api/themes/ID/media/FILE   remove one                    (code)
 //   GET  /media/ID/FILE    an upload, with byte ranges for video     (code)
+//   GET  /api/update       installed version and update progress     (code)
+//   POST /api/update       update from GitHub (update.js)            (code)
 //
 // "code" = the access code from the link, as ?t= or an X-Token header.
 var http = require('http');
@@ -21,6 +23,7 @@ var fs = require('fs');
 var path = require('path');
 var url = require('url');
 var common = require('./common');
+var update = require('./update');
 
 var MAX_BODY = 64 * 1024;
 var PHONE_DIR = path.join(__dirname, 'phone');
@@ -225,6 +228,7 @@ function events(req, res) {
   res.write('retry: 3000\n\n');
   res.write('event: themes\ndata: ' + JSON.stringify(common.listCustom()) + '\n\n');
   res.write('event: settings\ndata: ' + JSON.stringify(common.readSettings().settings) + '\n\n');
+  res.write('event: update\ndata: ' + JSON.stringify(update.status()) + '\n\n');
   listeners.push(res);
   // A comment every 25 s keeps idle connections from being dropped.
   var ping = setInterval(function () { res.write(': ping\n\n'); }, 25000);
@@ -271,6 +275,17 @@ function handle(req, res) {
   }
   if (req.method === 'POST' && route === '/api/settings') { saveChange(req, res); return; }
   if (req.method === 'GET' && route === '/api/events') { events(req, res); return; }
+  if (route === '/api/update') {
+    if (req.method === 'GET') { sendJson(res, 200, update.status()); return; }
+    if (req.method === 'POST') {
+      if (!update.start(function (s) { push('update', s); })) {
+        sendJson(res, 409, { error: 'a atualização já está em andamento', status: update.status() });
+        return;
+      }
+      sendJson(res, 202, update.status());
+      return;
+    }
+  }
 
   if (route === '/api/themes') {
     if (req.method === 'GET') { sendJson(res, 200, { themes: common.listCustom() }); return; }
@@ -308,6 +323,7 @@ function handle(req, res) {
 
 if (require.main === module) {
   common.token(); // create the access code before anyone asks for the link
+  update.recover();
   var server = http.createServer(function (req, res) {
     try {
       handle(req, res);
