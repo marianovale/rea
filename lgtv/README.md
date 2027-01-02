@@ -407,7 +407,10 @@ encaminhado, para trazer isso para a Minha TV sem mexer na tela original.
   arquivos de `themes/` que o pacote não tem: o instalador apagaria os fundos
   que vieram do Mac. Eles vão para `/var/lib/webosbrew/minha-tv/update-keep/`
   e voltam depois. Se o servidor parar no meio, ele os devolve quando abrir de
-  novo. Depois o servidor roda o `elevate-service`, põe o `autostart.sh` novo
+  novo. O Node.js da TV é antigo e não conhece as autoridades de certificado
+  que o GitHub usa hoje (o erro era `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`); por
+  isso o pacote leva as raízes públicas necessárias em `service/certs.pem`, que
+  o servidor usa junto com as do sistema da TV. Depois o servidor roda o `elevate-service`, põe o `autostart.sh` novo
   (que vem no pacote) no lugar do antigo e reinicia o script de boot como o
   `install.sh --autostart`, que sobe o servidor novo e abre a Minha TV.
 - O pacote `.ipk` é montado por [`build.mjs`](build.mjs) sem dependências

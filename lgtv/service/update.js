@@ -16,6 +16,7 @@ var path = require('path');
 var url = require('url');
 var http = require('http');
 var https = require('https');
+var tls = require('tls');
 var crypto = require('crypto');
 var childProcess = require('child_process');
 var common = require('./common');
@@ -92,12 +93,35 @@ function installedVersion() {
 
 // ---- Downloads ---------------------------------------------------------------
 
-function netError(e) {
+// Root certificates for HTTPS. The TV's Node.js carries the roots of its
+// release year, without the ones GitHub and its file host use now (seen on a
+// UM7520: UNABLE_TO_GET_ISSUER_CERT_LOCALLY). Giving `ca` replaces Node's
+// list, so it gets certs.pem (shipped with the package), the TV system's
+// store, and Node's own list where Node can tell it (12.3 and later).
+var CA_FILES = process.env.MINHA_TV_CA_FILES !== undefined
+  ? process.env.MINHA_TV_CA_FILES.split(':').filter(Boolean)
+  : [path.join(__dirname, 'certs.pem'), '/etc/ssl/certs/ca-certificates.crt'];
+var PEM = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g;
+var caList = null;
+
+function roots() {
+  if (caList) return caList;
+  caList = [];
+  CA_FILES.forEach(function (file) {
+    var text;
+    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return; }
+    caList = caList.concat(text.match(PEM) || []);
+  });
+  if (caList.length && tls.rootCertificates) caList = caList.concat(tls.rootCertificates);
+  return caList;
+}
+
+function netError(e, host) {
   var code = e && e.code;
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'ENETUNREACH') {
     return new Error('a TV está sem internet');
   }
-  return new Error('não consegui falar com o GitHub (' + (code || (e && e.message) || e) + ')');
+  return new Error('não consegui falar com ' + host + ' (' + (code || (e && e.message) || e) + ')');
 }
 
 // GETs address, following GitHub's redirect to its file host, and hands the
@@ -112,13 +136,15 @@ function get(address, limit, onData, done, hops) {
     done(err);
   }
   if (!client) { finish(new Error('endereço inválido: ' + address)); return; }
-  var req = client.get({
+  var options = {
     protocol: parsed.protocol,
     hostname: parsed.hostname,
     port: parsed.port,
     path: parsed.path,
     headers: { 'User-Agent': 'minha-tv-updater', Accept: '*/*' }
-  }, function (res) {
+  };
+  if (client === https && roots().length) options.ca = roots();
+  var req = client.get(options, function (res) {
     if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
       res.resume();
       if ((hops || 0) >= MAX_REDIRECTS) { finish(new Error('o GitHub redirecionou demais')); return; }
@@ -145,13 +171,13 @@ function get(address, limit, onData, done, hops) {
       onData(chunk);
     });
     res.on('end', function () { finish(null); });
-    res.on('error', function (e) { finish(netError(e)); });
+    res.on('error', function (e) { finish(netError(e, parsed.hostname)); });
   });
   req.setTimeout(NET_TIMEOUT, function () {
-    finish(new Error('a conexão com o GitHub parou'));
+    finish(new Error('a conexão com ' + parsed.hostname + ' parou'));
     req.abort();
   });
-  req.on('error', function (e) { finish(netError(e)); });
+  req.on('error', function (e) { finish(netError(e, parsed.hostname)); });
 }
 
 function getText(address, limit, done) {
