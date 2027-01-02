@@ -76,7 +76,7 @@ test('the ipk has the webOS layout for the app, its root service and packageinfo
 
     const service = `./usr/palm/services/${serviceId}/`;
     assert.ok(serviceId.startsWith(appId + '.'));
-    for (const file of ['service.js', 'server.js', 'update.js', 'net.js', 'album.js', 'weather.js', 'ssap.js', 'clock.js', 'ssap-pairing.json', 'ssap-pairing.LICENSE', 'certs.pem']) {
+    for (const file of ['service.js', 'server.js', 'update.js', 'net.js', 'album.js', 'weather.js', 'ssap.js', 'clock.js', 'signal.js', 'ssap-pairing.json', 'ssap-pairing.LICENSE', 'certs.pem']) {
       assert.ok(data.has(service + file), file);
     }
     // The updater installs the boot script from the package.
@@ -632,6 +632,10 @@ esac
       MINHA_TV_DATA_DIR: join(dir, 'data'),
       MINHA_TV_APP_DIR: APP_DIR_IN_REPO,
       MINHA_TV_PORT: '0',
+      MINHA_TV_NOSIGNAL: 'off', // the input watcher runs where a test asks for it
+      // No test reaches the real weather sources.
+      ...Object.fromEntries(['WEATHER', 'GEOCODING', 'INMET', 'IBGE', 'CPTEC', 'METAR']
+        .map((k) => [`MINHA_TV_${k}_URL`, `http://127.0.0.1:9/${k.toLowerCase()}`])),
       ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -1364,38 +1368,193 @@ const OPEN_METEO_PLACES = {
   ],
   generationtime_ms: 1.2,
 };
+const DIAMANTINA = { name: 'Diamantina', latitude: -18.2469, longitude: -43.6034, region: 'Minas Gerais, Brasil', state: 'Minas Gerais', country: 'BR' };
 
-test('weather: Open-Meteo replies become the facts the TV shows', () => {
+// INMET's "estação próxima" reply as the TV got it for Diamantina (values
+// as text, the hour in UTC), for an hour `hoursAgo` before now.
+function inmetReply(hoursAgo = 0, data = {}) {
+  const at = new Date(Date.now() - hoursAgo * 3600000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return {
+    estacao: { UF: 'MG', CODIGO: 'A537', LONGITUDE: '-43.648269', REGIAO: 'SE', DISTANCIA_EM_KM: '27', NOME: 'DIAMANTINA', LATITUDE: '-18.231052', GEOCODE: '3121605' },
+    dados: {
+      DC_NOME: 'DIAMANTINA', CD_ESTACAO: 'A537', UF: 'MG', TEM_INS: '21.6', TEM_MAX: '22.9', TEM_MIN: '20.6',
+      UMD_INS: '60', CHUVA: '0', RAD_GLO: null, VEN_VEL: '3.9', VEN_DIR: null,
+      DT_MEDICAO: `${at.getUTCFullYear()}-${pad(at.getUTCMonth() + 1)}-${pad(at.getUTCDate())}`,
+      HR_MEDICAO: `${pad(at.getUTCHours())}00`,
+      ...data,
+    },
+  };
+}
+// IBGE's municipality lookup, trimmed to what is read.
+const IBGE_DIAMANTINA = { id: 3121605, nome: 'Diamantina', microrregiao: { id: 31010, nome: 'Diamantina', mesorregiao: { id: 3103, nome: 'Jequitinhonha', UF: { id: 31, sigla: 'MG', nome: 'Minas Gerais' } } } };
+// BrasilAPI's CPTEC replies.
+const CPTEC_CITIES = [{ nome: 'Diamantina', id: 1774, estado: 'MG' }, { nome: 'Diamantino', id: 1775, estado: 'MT' }];
+const cptecForecast = (today) => ({
+  cidade: 'Diamantina', estado: 'MG', atualizado_em: today,
+  clima: [{ data: today, condicao: 'pn', condicao_desc: 'Parcialmente Nublado', min: 17, max: 27, indice_uv: 12 }],
+});
+const todayAt = (lon) => new Date(Date.now() + Math.round(lon / 15) * 3600000).toISOString().slice(0, 10);
+
+// One stand-in for every weather source, by path; `replies` overrides one.
+async function weatherSources(replies = {}) {
+  const seen = [];
+  const server = createServer((req, res) => {
+    seen.push(req.url);
+    const path = req.url.split('?')[0];
+    const reply = Object.entries(replies).find(([prefix]) => path.startsWith(prefix));
+    const body = reply ? reply[1]
+      : path.startsWith('/search') ? OPEN_METEO_PLACES
+      : path.startsWith('/forecast') ? OPEN_METEO_FORECAST
+      : path === '/ibge/diamantina' ? IBGE_DIAMANTINA
+      : path === '/inmet/3121605' ? inmetReply(0)
+      : path === '/cptec/cidade/diamantina' ? CPTEC_CITIES
+      : path === '/cptec/clima/previsao/1774' ? cptecForecast(todayAt(DIAMANTINA.longitude))
+      : path.startsWith('/metar') ? []
+      : null;
+    if (body === null) { res.writeHead(404); res.end('{}'); return; }
+    if (typeof body === 'number') { res.writeHead(body, { 'Content-Type': 'application/json' }); res.end('{"error":true}'); return; }
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(body));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const at = `http://127.0.0.1:${server.address().port}`;
+  return {
+    seen,
+    close: () => server.close(),
+    env: {
+      MINHA_TV_WEATHER_URL: `${at}/forecast`, MINHA_TV_GEOCODING_URL: `${at}/search`,
+      MINHA_TV_INMET_URL: `${at}/inmet`, MINHA_TV_IBGE_URL: `${at}/ibge`,
+      MINHA_TV_CPTEC_URL: `${at}/cptec`, MINHA_TV_METAR_URL: `${at}/metar`,
+    },
+  };
+}
+
+async function weatherFor(place, replies) {
+  const src = await weatherSources(replies);
+  const s = await startPhoneServer({ env: src.env });
+  try {
+    const pushed = readEvents(`${s.base}/api/events?t=${s.code}`, (w) => w.some((x) => x && (x.temp !== undefined || x.error)), 'weather');
+    await new Promise((r) => setTimeout(r, 200)); // let the listener connect
+    assert.equal((await s.call('/api/settings', { method: 'POST', body: { weather: place } })).status, 200);
+    return { weather: (await pushed).pop(), seen: src.seen };
+  } finally {
+    s.stop();
+    src.close();
+  }
+}
+
+test('weather: each source\'s reply becomes the facts the TV shows', () => {
   const weather = requireCjs(fileURLToPath(new URL('../service/weather.js', import.meta.url)));
   assert.deepEqual({ ...weather.parseForecast(OPEN_METEO_FORECAST) },
     { temp: 25, kind: 'rain', text: 'Chuva', day: true, max: 28, min: 19 });
   // What Open-Meteo leaves out stays out; no temperature means nothing to show.
   assert.deepEqual({ ...weather.parseForecast({ current: { temperature_2m: -0.4, weather_code: 42 } }) }, { temp: 0 });
+  assert.equal(weather.parseForecast({ current: { temperature_2m: 20, weather_code: 53 } }).kind, 'drizzle');
   assert.equal(weather.parseForecast({ current: {} }), null);
   assert.equal(weather.parseForecast({ error: true, reason: 'x' }), null);
   assert.deepEqual(JSON.parse(JSON.stringify(weather.parsePlaces(OPEN_METEO_PLACES))), [
-    { name: 'São Paulo', latitude: -23.5475, longitude: -46.6361, region: 'São Paulo, Brasil' },
-    { name: 'São Paulo de Olivença', latitude: -3.3783, longitude: -68.8725, region: 'Amazonas, Brasil' },
+    { name: 'São Paulo', latitude: -23.5475, longitude: -46.6361, region: 'São Paulo, Brasil', state: 'São Paulo', country: 'BR' },
+    { name: 'São Paulo de Olivença', latitude: -3.3783, longitude: -68.8725, region: 'Amazonas, Brasil', state: 'Amazonas' },
   ]);
   assert.deepEqual(Array.from(weather.parsePlaces({ generationtime_ms: 1 })), []); // no match: no results key
   assert.equal(weather.cleanPlace({ name: 'X', latitude: 91, longitude: 0 }), null);
   assert.equal(weather.cleanPlace({ name: '', latitude: 0, longitude: 0 }), null);
+
+  // The state in Brazil, also for places saved before it was kept.
+  assert.equal(weather.brazilState(DIAMANTINA), 'MG');
+  assert.equal(weather.brazilState({ name: 'Diamantina', region: 'Minas Gerais, Brasil' }), 'MG');
+  assert.equal(weather.brazilState({ name: 'Lisboa', region: 'Lisboa, Portugal', country: 'PT' }), null);
+
+  // INMET: text values, the hour in UTC; an empty hour is no reading.
+  const hour = weather.parseInmet(inmetReply(0, { DT_MEDICAO: '2027-01-02', HR_MEDICAO: '1400', TEM_INS: '24.1', RAD_GLO: '3434.4' }));
+  assert.deepEqual(JSON.parse(JSON.stringify(hour)), {
+    temp: 24.1, station: { code: 'A537', name: 'DIAMANTINA', latitude: -18.231052, longitude: -43.648269 },
+    at: Date.UTC(2027, 0, 2, 14), rain: 0, humidity: 60, radiation: 3434.4,
+  });
+  assert.equal(weather.parseInmet(inmetReply(0, { TEM_INS: null })), null);
+  assert.equal(weather.parseInmet({ estacao: {}, dados: null }), null);
+  // That hour (11:00 in Diamantina) had full sun: a clear sky; 20% of it is cloud.
+  assert.equal(weather.skyFromSun(3434.4, hour.at, hour.station.latitude, hour.station.longitude), 'clear');
+  assert.equal(weather.skyFromSun(700, hour.at, hour.station.latitude, hour.station.longitude), 'cloud');
+  assert.equal(weather.skyFromSun(0, Date.UTC(2027, 0, 2, 4), -18.23, -43.65), null, 'no estimate at night');
+
+  // A METAR from aviationweather.gov.
+  const metar = weather.parseMetar({ icaoId: 'SBMT', name: 'Sao Paulo/Campo de Marte Arpt, SP, BR', lat: -23.509, lon: -46.637,
+    obsTime: 1798898400, temp: 26, wxString: '-RA', clouds: [{ cover: 'BKN', base: 3000 }] });
+  assert.deepEqual({ ...metar, station: { ...metar.station } }, {
+    temp: 26, kind: 'drizzle', text: 'Chuva fraca', at: 1798898400000, source: 'metar',
+    station: { code: 'SBMT', name: 'Campo de Marte', latitude: -23.509, longitude: -46.637 },
+  });
+  assert.equal(weather.parseMetar({ icaoId: 'SBSP', lat: -23.6, lon: -46.6, obsTime: 1, temp: 20, clouds: [{ cover: 'SCT' }] }).kind, 'partly');
+
+  // CPTEC: the day asked for, its codes in the TV's kinds.
+  assert.deepEqual({ ...weather.parseCptec(cptecForecast('2027-01-02'), '2027-01-02') },
+    { max: 27, min: 17, kind: 'partly', text: 'Parcialmente Nublado' });
+  assert.equal(weather.parseCptec({ clima: [{ data: '2027-01-02', condicao: 'c', min: 18, max: 24 }] }, '2027-01-02').kind, 'rain');
+  assert.equal(weather.parseCptec({ clima: [] }, '2027-01-02'), null);
+  assert.equal(weather.pickCptecCity(CPTEC_CITIES, 'Diamantina', 'MG'), 1774);
+  assert.equal(weather.pickCptecCity(CPTEC_CITIES, 'Diamantina', 'MT'), null);
+  assert.equal(weather.pickIbge(IBGE_DIAMANTINA, 'MG'), 3121605);
+  assert.equal(weather.pickIbge([{ id: 1, microrregiao: { mesorregiao: { UF: { sigla: 'PI' } } } }, { ...IBGE_DIAMANTINA }], 'MG'), 3121605);
 });
 
-test('weather: the chosen place is fetched, pushed live, searched and turned off', async () => {
-  const seen = [];
-  const meteo = createServer((req, res) => {
-    seen.push(req.url);
-    res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify(req.url.startsWith('/search') ? OPEN_METEO_PLACES : OPEN_METEO_FORECAST));
-  });
-  await new Promise((r) => meteo.listen(0, '127.0.0.1', r));
-  const at = `http://127.0.0.1:${meteo.address().port}`;
-  const s = await startPhoneServer({ env: { MINHA_TV_WEATHER_URL: `${at}/forecast`, MINHA_TV_GEOCODING_URL: `${at}/search` } });
+test('weather: in Brazil, the station\'s hour and CPTEC\'s day, and Open-Meteo is not asked', async () => {
+  const { weather: w, seen } = await weatherFor(DIAMANTINA);
+  assert.equal(w.place, 'Diamantina');
+  assert.equal(w.temp, 22); // 21.6 measured
+  assert.equal(w.max, 27);
+  assert.equal(w.min, 17);
+  assert.equal(w.forecast, 'Parcialmente Nublado');
+  assert.equal(w.humidity, 60);
+  assert.equal(w.rain, 0);
+  assert.equal(typeof w.day, 'boolean');
+  assert.equal(w.sources.now.kind, 'inmet');
+  assert.equal(w.sources.now.code, 'A537');
+  assert.equal(w.sources.now.name, 'DIAMANTINA');
+  assert.equal(typeof w.sources.now.at, 'number');
+  assert.deepEqual(w.sources.day, { kind: 'cptec' });
+  assert.deepEqual(seen.filter((u) => !u.startsWith('/search')).sort(),
+    ['/cptec/cidade/diamantina', '/cptec/clima/previsao/1774', '/ibge/diamantina', '/inmet/3121605']);
+});
+
+test('weather: an old or empty station hour falls to the airport, then to Open-Meteo', async () => {
+  // Three hours old: not a reading of now; the nearest METAR instead.
+  const metar = [{ icaoId: 'SNDT', name: 'Diamantina Arpt, MG, BR', lat: -18.232, lon: -43.65, obsTime: Math.floor(Date.now() / 1000) - 1800, temp: 23.4, clouds: [{ cover: 'FEW' }] },
+    { icaoId: 'XXXX', name: 'Longe, MG, BR', lat: -18.5, lon: -43.9, obsTime: Math.floor(Date.now() / 1000), temp: 30 }];
+  let r = await weatherFor(DIAMANTINA, { '/inmet': inmetReply(3), '/metar': metar });
+  assert.equal(r.weather.temp, 23);
+  assert.equal(r.weather.kind, 'clear');
+  assert.deepEqual({ ...r.weather.sources.now, at: 0 }, { kind: 'metar', code: 'SNDT', name: 'Diamantina', at: 0 });
+  assert.match(r.seen.find((u) => u.startsWith('/metar')), /^\/metar\?bbox=-18\.547,-43\.903,-17\.947,-43\.303&format=json$/);
+
+  // Nothing measured near: the model's temperature, CPTEC's day still.
+  r = await weatherFor(DIAMANTINA, { '/inmet': inmetReply(0, { TEM_INS: null }) });
+  assert.equal(r.weather.temp, 25);
+  assert.equal(r.weather.max, 27);
+  assert.deepEqual(r.weather.sources, { now: { kind: 'open-meteo' }, day: { kind: 'cptec' } });
+
+  // CPTEC down too: all from Open-Meteo.
+  r = await weatherFor(DIAMANTINA, { '/inmet': 503, '/cptec': 503 });
+  assert.deepEqual({ ...r.weather, at: 0, day: true }, { temp: 25, kind: 'rain', text: 'Chuva', max: 28, min: 19, day: true,
+    sources: { now: { kind: 'open-meteo' }, day: { kind: 'open-meteo' } }, place: 'Diamantina', at: 0 });
+});
+
+test('weather: outside Brazil only the airport and Open-Meteo are asked', async () => {
+  const { weather: w, seen } = await weatherFor({ name: 'Lisboa', latitude: 38.7167, longitude: -9.1333, region: 'Lisboa, Portugal', state: 'Lisboa', country: 'PT' });
+  assert.equal(w.temp, 25);
+  assert.deepEqual(w.sources, { now: { kind: 'open-meteo' }, day: { kind: 'open-meteo' } });
+  assert.deepEqual(seen.map((u) => u.split('?')[0]).sort(), ['/forecast', '/metar']);
+});
+
+test('weather: the chosen place is searched, pushed live and turned off', async () => {
+  const src = await weatherSources();
+  const s = await startPhoneServer({ env: src.env });
   try {
     const found = await (await s.call('/api/places?q=' + encodeURIComponent('São Paulo'))).json();
     assert.equal(found.places[0].name, 'São Paulo');
-    assert.match(seen[0], /^\/search\?name=S%C3%A3o%20Paulo&count=8&language=pt&format=json$/);
+    assert.equal(found.places[0].country, 'BR');
+    assert.match(src.seen[0], /^\/search\?name=S%C3%A3o%20Paulo&count=8&language=pt&format=json$/);
     assert.deepEqual(await (await s.call('/api/places?q=a')).json(), { places: [] });
 
     const pushed = readEvents(`${s.base}/api/events?t=${s.code}`, (w) => w.some((x) => x && x.temp !== undefined), 'weather');
@@ -1403,51 +1562,139 @@ test('weather: the chosen place is fetched, pushed live, searched and turned off
     assert.equal((await s.call('/api/settings', { method: 'POST', body: { weather: { name: 'Lá', latitude: 100, longitude: 0 } } })).status, 400);
     assert.equal((await s.call('/api/settings', { method: 'POST', body: { weather: found.places[0] } })).status, 200);
     const live = (await pushed).pop();
-    assert.deepEqual({ ...live, at: 0 }, { temp: 25, kind: 'rain', text: 'Chuva', day: true, max: 28, min: 19, place: 'São Paulo', at: 0 });
-    assert.match(seen[seen.length - 1], /^\/forecast\?latitude=-23.5475&longitude=-46.6361&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1$/);
+    assert.equal(live.place, 'São Paulo');
+    assert.equal(live.temp, 25);
+    assert.ok(src.seen.some((u) => /^\/forecast\?latitude=-23.5475&longitude=-46.6361&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1$/.test(u)));
     assert.equal((await (await s.call('/api/weather')).json()).weather.temp, 25);
+    assert.equal((await (await s.call('/api/settings')).json()).settings.weather.state, 'São Paulo');
 
     assert.equal((await s.call('/api/settings', { method: 'POST', body: { weather: null } })).status, 200);
     assert.deepEqual(await (await s.call('/api/weather')).json(), { weather: null });
   } finally {
     s.stop();
-    meteo.close();
+    src.close();
   }
 });
 
 test('weather: Open-Meteo\'s request limit (HTTP 429) is told as such', async () => {
-  const meteo = createServer((req, res) => {
-    res.writeHead(429, { 'Content-Type': 'application/json' });
-    res.end('{"error":true,"reason":"Daily API request limit exceeded. Please try again tomorrow."}');
-  });
-  await new Promise((r) => meteo.listen(0, '127.0.0.1', r));
-  const at = `http://127.0.0.1:${meteo.address().port}`;
-  const s = await startPhoneServer({ env: { MINHA_TV_WEATHER_URL: `${at}/forecast`, MINHA_TV_GEOCODING_URL: `${at}/search` } });
+  const src = await weatherSources({ '/search': 429, '/forecast': 429 });
+  const s = await startPhoneServer({ env: src.env });
   try {
     const search = await s.call('/api/places?q=Rio');
     assert.equal(search.status, 502);
     assert.match((await search.json()).error, /limite de pedidos/);
-    const pushed = readEvents(`${s.base}/api/events?t=${s.code}`, (w) => w.some((x) => x && x.error), 'weather');
-    await new Promise((r) => setTimeout(r, 200));
-    await s.call('/api/settings', { method: 'POST', body: { weather: { name: 'Rio', latitude: -22.9, longitude: -43.2 } } });
-    assert.match((await pushed).pop().error, /limite de pedidos/);
   } finally {
     s.stop();
-    meteo.close();
+    src.close();
   }
+  const { weather: w } = await weatherFor({ name: 'Rio', latitude: -22.9, longitude: -43.2 }, { '/forecast': 429 });
+  assert.match(w.error, /limite de pedidos/);
 });
 
 test('weather: a TV without internet gets a reason, not a temperature', async () => {
-  const s = await startPhoneServer({ env: { MINHA_TV_WEATHER_URL: 'http://127.0.0.1:9/forecast' } });
+  const s = await startPhoneServer();
   try {
     const pushed = readEvents(`${s.base}/api/events?t=${s.code}`, (w) => w.some((x) => x && x.error), 'weather');
     await new Promise((r) => setTimeout(r, 200));
-    await s.call('/api/settings', { method: 'POST', body: { weather: { name: 'Rio', latitude: -22.9, longitude: -43.2 } } });
+    await s.call('/api/settings', { method: 'POST', body: { weather: DIAMANTINA } });
     const w = (await pushed).pop();
-    assert.equal(w.place, 'Rio');
+    assert.equal(w.place, 'Diamantina');
     assert.match(w.error, /não consegui falar com 127\.0\.0\.1 \(ECONNREFUSED\)/);
   } finally {
     s.stop();
+  }
+});
+
+// Lines as LG's input app writes them to /var/log/inputcommon (trimmed).
+const INPUT_LOG = [
+  '[2027-01-02T11:20:01.000Z:100.1] Debug (com.webos.app.hdmi3) - onResponseGetVideoState:[VideoStateService]onResponseGetVideoState:OldXboxSession1',
+  '[2027-01-02T11:35:06.048Z:33379.6] Debug (com.webos.app.hdmi1) - onResponseGetVideoState:[VideoStateService]onResponseGetVideoState:eb71F14e0EcdAE60b2BC94B6091B1FC',
+  '[2027-01-02T11:35:07.619Z:33381.2] Debug (com.webos.app.hdmi1) - triggered:[NoSignalPhoto]DelayTimer onTriggered:true',
+  '[2027-01-02T11:40:00.000Z:33600.0] Debug (com.webos.app.hdmi1) - onResponseGetVideoState:[VideoStateService]onResponseGetVideoState:BFEA52AFf0CEFC9ecf6B34A9b9fE0Eb',
+].join('\n');
+
+test('no signal: the input session and its signal are read as LG\'s app leaves them', () => {
+  const signal = requireCjs(fileURLToPath(new URL('../service/signal.js', import.meta.url)));
+  assert.equal(signal.sessionFrom(INPUT_LOG, 'com.webos.app.hdmi1'), 'BFEA52AFf0CEFC9ecf6B34A9b9fE0Eb', 'the newest session of that app');
+  assert.equal(signal.sessionFrom(INPUT_LOG, 'com.webos.app.hdmi3'), 'OldXboxSession1');
+  assert.equal(signal.sessionFrom(INPUT_LOG, 'com.webos.app.hdmi4'), null);
+  assert.equal(signal.sessionFrom('', 'com.webos.app.hdmi1'), null);
+  // Replies seen on the TV: HDMI 1 with nothing plugged in, and a wrong id.
+  assert.equal(signal.noSignal({ returnValue: true, externalInputId: 'BFEA52AFf0CEFC9ecf6B34A9b9fE0Eb',
+    signalState: { videoSignalState: 'bad', screensaverType: 'NO_SIGNAL' } }), true);
+  assert.equal(signal.noSignal({ returnValue: true, signalState: { videoSignalState: 'good', screensaverType: '' } }), false);
+  // A device still waking (seen on the Xbox before NO_SIGNAL): not yet.
+  assert.equal(signal.noSignal({ returnValue: true, signalState: { videoSignalState: 'bad', screensaverType: 'NO_SCREEN_SAVER' } }), false);
+  assert.equal(signal.noSignal({ returnValue: false, errorCode: 'EXTERNALINPUT_ERROR_1001', errorText: 'Not applicable state' }), null);
+  assert.equal(signal.isInputApp('com.webos.app.hdmi4'), true);
+  assert.equal(signal.isInputApp('com.webos.app.externalinput.av1'), true);
+  assert.equal(signal.isInputApp('com.webos.app.livetv'), false);
+  assert.equal(signal.isInputApp('youtube.leanback.v4'), false);
+});
+
+// A luna-send that plays the TV's subscriptions (-i): the TV box comes to
+// the front; its session first answers "Not applicable" (the app's old
+// session), then the new one has no signal. Plain calls are logged.
+function fakeInputTv(dir, { signalReplies }) {
+  writeFileSync(join(dir, 'inputcommon'), INPUT_LOG.replace(/hdmi1/g, 'hdmi4'));
+  return `#!/bin/sh
+if [ "$1" = "-i" ]; then
+  case "$2" in
+    *getForegroundAppInfo)
+      echo '{"appId":"io.github.marianovale.lgtv","returnValue":true}'
+      sleep 0.2
+      echo '{"appId":"com.webos.app.hdmi4","returnValue":true}'
+      sleep 5 ;;
+    *getSignalState)
+      echo "$2 $3" >> "${dir}/signal.log"
+      case "$3" in
+${signalReplies.map(([id, reply]) => `        *${id}*) echo '${JSON.stringify(reply)}' ;;`).join('\n')}
+      esac
+      sleep 5 ;;
+  esac
+  exit 0
+fi
+echo "$3 $4" >> "${dir}/luna.log"
+echo '{"returnValue":true}'
+`;
+}
+
+test('no signal: an input left without a picture brings Minha TV back, with the input named', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lgtv-nosignal-'));
+  const lunaSend = fakeInputTv(dir, { signalReplies: [
+    ['BFEA52AFf0CEFC9ecf6B34A9b9fE0Eb', { returnValue: true, signalState: { videoSignalState: 'bad', screensaverType: 'NO_SIGNAL' } }],
+  ] });
+  const s = await startPhoneServer({ dir, lunaSend, env: {
+    MINHA_TV_NOSIGNAL: 'on', MINHA_TV_NOSIGNAL_GRACE: '300', MINHA_TV_NOSIGNAL_POLL: '50', MINHA_TV_INPUT_LOG: join(dir, 'inputcommon'),
+  } });
+  try {
+    await waitFor(() => existsSync(join(dir, 'luna.log')) && /launch/.test(readFileSync(join(dir, 'luna.log'), 'utf8')), 5000);
+    const launches = readFileSync(join(dir, 'luna.log'), 'utf8').split('\n').filter((l) => /applicationManager\/launch/.test(l));
+    assert.equal(launches.length, 1);
+    assert.deepEqual(JSON.parse(launches[0].split(' ').slice(1).join(' ')), { id: 'io.github.marianovale.lgtv', params: { noSignal: 'com.webos.app.hdmi4' } });
+    assert.match(readFileSync(join(dir, 'signal.log'), 'utf8'),
+      /getSignalState \{"externalInputId":"BFEA52AFf0CEFC9ecf6B34A9b9fE0Eb","subscribe":true\}/);
+  } finally {
+    s.stop();
+  }
+});
+
+test('no signal: an input with a picture, or without a known session, is left alone', async () => {
+  for (const reply of [{ returnValue: true, signalState: { videoSignalState: 'good', screensaverType: '' } },
+    { returnValue: false, errorCode: 'EXTERNALINPUT_ERROR_1001', errorText: 'Not applicable state' }]) {
+    const dir = mkdtempSync(join(tmpdir(), 'lgtv-nosignal-'));
+    const lunaSend = fakeInputTv(dir, { signalReplies: [['BFEA52AFf0CEFC9ecf6B34A9b9fE0Eb', reply]] });
+    const s = await startPhoneServer({ dir, lunaSend, env: {
+      MINHA_TV_NOSIGNAL: 'on', MINHA_TV_NOSIGNAL_GRACE: '0', MINHA_TV_NOSIGNAL_POLL: '50', MINHA_TV_INPUT_LOG: join(dir, 'inputcommon'),
+    } });
+    try {
+      await waitFor(() => existsSync(join(dir, 'signal.log')), 5000);
+      await new Promise((r) => setTimeout(r, 800));
+      const log = existsSync(join(dir, 'luna.log')) ? readFileSync(join(dir, 'luna.log'), 'utf8') : '';
+      assert.doesNotMatch(log, /applicationManager\/launch/);
+    } finally {
+      s.stop();
+    }
   }
 });
 

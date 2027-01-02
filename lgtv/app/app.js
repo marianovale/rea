@@ -142,6 +142,7 @@
       // Favorites can be inputs too.
       if (state.tab === 'entradas' || state.tab === 'favoritos') renderRow();
       renderHero();
+      renderNoSignal(); // the input's name, once the inputs are known
     });
   }
 
@@ -521,7 +522,9 @@
   // ---- Focus --------------------------------------------------------------
 
   function focusables() {
-    return Array.prototype.filter.call(document.querySelectorAll('.focusable'), function (node) {
+    // Our "sem sinal" screen holds the focus while it is up.
+    var scope = noSignal.appId ? '#nosignal .focusable' : '#ui .focusable';
+    return Array.prototype.filter.call(document.querySelectorAll(scope), function (node) {
       // offsetParent is null for anything inside a hidden section (e.g. the
       // hero when showHero is off), so those stop being reachable.
       return !node.hidden && node.offsetParent !== null;
@@ -621,6 +624,12 @@
       chooseWallpaper(key.slice(5));
     } else if (key === 'update:run') {
       startUpdate();
+    } else if (key === 'nosignal:retry') {
+      var input = noSignal.appId;
+      hideNoSignal();
+      launch(input);
+    } else if (key === 'nosignal:home') {
+      hideNoSignal();
     }
   }
 
@@ -928,11 +937,87 @@
     return wasIdle;
   }
 
+  // ---- No signal ----------------------------------------------------------
+
+  // An input with no signal (the box or the console switched off): the
+  // server (signal.js) brings Minha TV back with { noSignal: appId } as the
+  // launch parameters, and this screen says so, instead of LG's.
+  var noSignal = { appId: null, back: null };
+
+  function launchParams(detail) {
+    var raw = detail !== undefined && detail !== null ? detail : window.PalmSystem && PalmSystem.launchParams;
+    if (raw && typeof raw === 'object') return raw;
+    try { return raw ? JSON.parse(raw) || {} : {}; } catch (e) { return {}; }
+  }
+
+  function renderNoSignal() {
+    if (!noSignal.appId) return;
+    var point = findPoint(noSignal.appId);
+    var box = document.getElementById('nosignal');
+    box.querySelector('.ns-icon').innerHTML = Tiles.svg((point && point.glyph) || 'input');
+    box.querySelector('.ns-title').textContent = (point ? point.title : 'A entrada') + ' está sem sinal';
+  }
+
+  function showNoSignal(appId) {
+    if (!noSignal.appId) noSignal.back = state.focusKey;
+    noSignal.appId = appId;
+    renderNoSignal();
+    document.getElementById('nosignal').hidden = false;
+    document.body.classList.add('modal');
+    wake();
+    setFocus(document.querySelector('[data-key="nosignal:retry"]'));
+  }
+
+  function hideNoSignal() {
+    noSignal.appId = null;
+    document.getElementById('nosignal').hidden = true;
+    document.body.classList.remove('modal');
+    var back = noSignal.back && document.querySelector('#ui [data-key="' + cssEscape(noSignal.back) + '"]');
+    setFocus(back && back.offsetParent !== null ? back : topNode());
+  }
+
+  function checkLaunch(detail) {
+    var params = launchParams(detail);
+    if (typeof params.noSignal === 'string') showNoSignal(params.noSignal);
+  }
+
   // ---- Weather ------------------------------------------------------------
 
   // The place is chosen on the phone; the server (weather.js) fetches the
-  // forecast and pushes { place, temp, kind, text, day, max, min }. Nothing
-  // shows until there is a temperature; a failed refresh keeps the last one.
+  // weather and pushes { place, temp, kind, text, day, max, min, humidity,
+  // rain, ... }. Nothing shows until there is a temperature; a failed
+  // refresh keeps the last one.
+
+  // The Meteocons file (weather/, MIT, see weather/LICENSE) for the sky.
+  // The moon replaces the sun where the icon shows either. Light rain
+  // reaches us only as text ("Garoa", "Chuva fraca"), so the text picks
+  // the drizzle icon. An unknown kind gets no icon rather than a guess.
+  function weatherIcon(w) {
+    var night = w.day === false;
+    switch (w.kind) {
+      case 'clear': return night ? 'clear-night' : 'clear-day';
+      case 'partly': return night ? 'partly-cloudy-night' : 'partly-cloudy-day';
+      case 'cloud': return 'overcast';
+      case 'fog': return 'fog';
+      case 'drizzle': return 'drizzle';
+      case 'rain': return 'rain';
+      case 'snow': return 'snow';
+      case 'storm': return 'thunderstorms-rain';
+    }
+    return null;
+  }
+
+  // Only a new file restarts the icon's animation.
+  function setWeatherIcon(img, name) {
+    img.hidden = !name;
+    if (name && img.getAttribute('src') !== 'weather/' + name + '.svg') img.src = 'weather/' + name + '.svg';
+  }
+
+  function setLine(node, text) {
+    node.textContent = text;
+    node.hidden = !text;
+  }
+
   function showWeather(w) {
     var box = document.getElementById('weather');
     var ambient = document.getElementById('ambient-weather');
@@ -940,13 +1025,26 @@
     box.hidden = !ok;
     ambient.hidden = !ok;
     if (!ok) return;
-    var glyph = w.kind === 'clear' && w.day === false ? 'night' : (w.kind || 'cloud');
-    box.querySelector('.w-icon').innerHTML = Tiles.svg(glyph);
-    box.querySelector('.w-temp').textContent = w.temp + '°';
-    var range = typeof w.max === 'number' && typeof w.min === 'number' ? w.max + '° / ' + w.min + '°' : '';
-    box.querySelector('.w-range').textContent = range || w.text || '';
-    box.title = w.place + (w.text ? ': ' + w.text : '');
-    ambient.textContent = w.temp + '°' + (w.text ? ' · ' + w.text : '') + ' em ' + w.place;
+    var icon = weatherIcon(w);
+    var temp = w.temp + '°';
+    var range = typeof w.max === 'number' && typeof w.min === 'number'
+      ? 'máx ' + w.max + '° · mín ' + w.min + '°' : '';
+
+    // Home: icon, temperature, and the day's range (else the sky in words).
+    setWeatherIcon(box.querySelector('.w-icon'), icon);
+    box.querySelector('.w-temp').textContent = temp;
+    setLine(box.querySelector('.w-line'), range || w.text || '');
+    box.title = (w.place || '') + (w.text ? ': ' + w.text : '');
+
+    // Idle: the same, larger, with the sky in words and a few details.
+    var details = [];
+    if (w.place) details.push(w.place);
+    if (range) details.push(range);
+    if (typeof w.rain === 'number' && w.rain > 0) details.push(String(w.rain).replace('.', ',') + ' mm na última hora');
+    setWeatherIcon(ambient.querySelector('.aw-icon'), icon);
+    ambient.querySelector('.aw-temp').textContent = temp;
+    setLine(ambient.querySelector('.aw-text'), w.text || '');
+    setLine(ambient.querySelector('.aw-meta'), details.join(' · '));
   }
 
   // ---- Album --------------------------------------------------------------
@@ -1084,7 +1182,8 @@
         break;
       case KEY.BACK:
         // This is the home screen: Back returns to the top, never exits.
-        setFocus(topNode());
+        if (noSignal.appId) hideNoSignal();
+        else setFocus(topNode());
         break;
       default:
         return;
@@ -1149,9 +1248,13 @@
     document.addEventListener('mousemove', wake);
     // Opened again from the launcher, or brought back to the front: show the
     // whole screen, and apps may have been installed or removed meanwhile.
-    document.addEventListener('webOSRelaunch', function () {
+    // With handlesRelaunch the app must ask to come to the front itself;
+    // without it, opening Minha TV from an input left the input in front.
+    document.addEventListener('webOSRelaunch', function (e) {
+      if (window.PalmSystem && PalmSystem.activate) PalmSystem.activate();
       wake();
       refresh();
+      checkLaunch(e && e.detail);
     });
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) stopAlbum();
@@ -1168,6 +1271,7 @@
     armIdle();
     refresh();
     startSync();
+    checkLaunch();
   }
 
   start();

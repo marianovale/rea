@@ -636,6 +636,23 @@
 
   // ---- Weather --------------------------------------------------------------
 
+  // Where each number came from (weather.js on the TV picks the source).
+  function weatherSources(sources) {
+    var now = sources && sources.now;
+    var day = sources && sources.day;
+    var out = '';
+    if (now && (now.kind === 'inmet' || now.kind === 'metar')) {
+      var hour = typeof now.at === 'number' ? new Date(now.at) : null;
+      out = 'Medido ' + (now.kind === 'inmet' ? 'na estação do INMET ' + (now.code || '') : 'no aeroporto ' + (now.code || '')) +
+        (now.name && now.kind === 'metar' ? ' (' + now.name + ')' : '') +
+        (hour ? ' às ' + (hour.getHours() < 10 ? '0' : '') + hour.getHours() + ':' + (hour.getMinutes() < 10 ? '0' : '') + hour.getMinutes() : '') + '.';
+    } else if (now) {
+      out = 'Sem medição por perto agora: temperatura do modelo do Open-Meteo.';
+    }
+    if (day) out += ' Máx/mín: previsão ' + (day.kind === 'cptec' ? 'do CPTEC/INPE' : 'do Open-Meteo') + '.';
+    return out.trim();
+  }
+
   function renderWeather() {
     var place = state.settings.weather;
     var w = state.weather;
@@ -644,7 +661,9 @@
       text = place.name + (place.region ? ' (' + place.region + ')' : '');
       if (w && w.place === place.name && typeof w.temp === 'number') {
         text += ': ' + w.temp + '°' + (w.text ? ', ' + w.text.toLowerCase() : '') +
-          (typeof w.max === 'number' ? ' · máx ' + w.max + '° mín ' + w.min + '°' : '');
+          (typeof w.humidity === 'number' ? ', umidade ' + w.humidity + '%' : '') +
+          (typeof w.max === 'number' ? ' · máx ' + w.max + '° mín ' + w.min + '°' : '') +
+          (w.forecast ? ' (' + w.forecast.toLowerCase() + ')' : '') + '. ' + weatherSources(w.sources);
       } else if (w && w.error) {
         text += ': não consegui buscar (' + w.error + ').';
       } else {

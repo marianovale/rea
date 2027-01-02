@@ -115,6 +115,11 @@ entrada, jogo, vídeo, música, navegador, configurações) e o nome.
 - **Entradas** lista as entradas da TV com os nomes que você deu a elas (ex.:
   "XBOX"), vindas do gerenciador de entradas da TV. O **ponto colorido**
   marca a entrada que está mandando imagem agora.
+- **Sem sinal:** se a entrada escolhida não tiver imagem (o TV Box ou o Xbox
+  desligado), em vez da tela "Sem Sinal" da LG volta a Minha TV, com uma tela
+  própria que diz qual entrada está sem sinal e oferece **Tentar de novo**
+  (depois de ligar o aparelho) e **Voltar ao início**. O mesmo vale se o
+  aparelho desligar enquanto você assiste.
 - **Descanso:** depois de 30 segundos sem usar o controle, fica só o wallpaper
   e a hora. Qualquer botão traz o resto de volta (esse primeiro toque não
   abre nada). O tempo muda em `idleSeconds` no `config.js` (0 desliga).
@@ -247,8 +252,30 @@ continuam depois das atualizações.
 Na seção **Clima**, procure a cidade e toque nela. O estado e o país aparecem
 para diferenciar cidades com o mesmo nome. A TV mostra, ao lado do relógio, um
 ícone, a temperatura e a máxima/mínima do dia; no descanso, uma linha embaixo
-da data. Os dados vêm do [Open-Meteo](https://open-meteo.com) (gratuito, sem
-conta), buscados pela TV a cada 30 minutos. **Tirar o clima da TV** desliga.
+da data. A TV busca a cada 30 minutos, de cada fonte o que ela tem de melhor:
+
+- **Agora**: o que a estação automática do [INMET](https://portal.inmet.gov.br)
+  mais perto da cidade **mediu** na última hora (em Diamantina, a A537, no
+  aeroporto). Sem estação a até 30 km, ou com a hora vazia ou com mais de 2
+  horas, vale o METAR do aeroporto mais perto
+  ([aviationweather.gov](https://aviationweather.gov/data/api/)); sem nenhum
+  dos dois, a temperatura do modelo do [Open-Meteo](https://open-meteo.com).
+  O céu da hora sai da chuva e do sol que a estação mediu (ela não tem sensor
+  de nuvens, então é uma estimativa).
+- **Máxima e mínima**: a previsão do
+  [CPTEC/INPE](https://www.cptec.inpe.br) para a cidade (pela
+  [BrasilAPI](https://brasilapi.com.br)); fora do Brasil, ou se o CPTEC não
+  responder, a do Open-Meteo.
+
+O celular diz de onde veio cada número ("Medido na estação do INMET A537 às
+11:00"). O endereço do INMET não é uma API documentada (é o que o site deles
+usa) e só responde de dentro do Brasil; se ele sair do ar, a TV cai nas outras
+fontes sozinha. Nenhuma fonte pede conta ou chave.
+
+Os ícones animados são os [Meteocons](https://github.com/basmilius/weather-icons),
+de Bas Milius (licença MIT, em `app/weather/LICENSE`).
+
+**Tirar o clima da TV** desliga.
 
 ### Box UniTV
 
@@ -506,10 +533,12 @@ encaminhado, para trazer isso para a Minha TV sem mexer na tela original.
 - O álbum do descanso é `service/album.js` (fotos conferidas pelo conteúdo,
   só imagens). A tela carrega cada foto antes de mostrá-la e pula a que
   falhar.
-- O clima é `service/weather.js`: procura a cidade (geocoding do Open-Meteo),
-  busca a previsão e passa adiante só o que a TV mostra (temperatura, tipo de
-  tempo pelo código WMO, máxima e mínima). Se uma busca falhar, a TV continua
-  mostrando a última.
+- O clima é `service/weather.js`: procura a cidade (geocoding do Open-Meteo,
+  que dá o estado e o país), acha o código do IBGE e o do CPTEC da cidade uma
+  vez, e a cada busca junta a medição (INMET ou METAR, só se tiver até 2 horas
+  e for de até 30 km) com a previsão do dia (CPTEC, ou Open-Meteo). Passa
+  adiante só o que a TV mostra, com a fonte de cada parte; dia ou noite vem da
+  altura do sol no lugar. Se tudo falhar, a TV continua mostrando a última.
 - O relógio da LG é `service/clock.js`. Ele lê e troca a preferência
   `timeZone` do serviço de sistema (`com.palm.systemservice`), que é a dona do
   `/etc/localtime`, com a entrada da própria lista da TV
@@ -523,6 +552,18 @@ encaminhado, para trazer isso para a Minha TV sem mexer na tela original.
   uma chave, que fica em `/var/lib/webosbrew/minha-tv/ssap-key`. Os botões vão
   pelo canal de botões (`getPointerInputSocket`) e o texto pelo teclado da TV
   (`com.webos.service.ime`).
+- O "sem sinal" é `service/signal.js`, no servidor. Ele segue o app da frente
+  (`applicationManager/getForegroundAppInfo`); quando é o app de uma entrada
+  (`com.webos.app.hdmi1`…), pergunta o sinal a
+  `com.webos.service.tv.externaldevice/input/getSignalState`, como o próprio
+  app da LG faz. Esse serviço só responde para a sessão que o app da entrada
+  abriu, e o único lugar onde o número dela aparece é o log do app
+  (`/var/log/inputcommon`). Assim que ele diz `NO_SIGNAL` (a LG já espera o
+  aparelho acordar antes de dizer isso, e desenha a tela dela 1,5 s depois), o servidor abre a Minha TV com
+  `{"noSignal": "com.webos.app.hdmi4"}`, e a tela mostra o aviso dela. Se o log
+  mudar de formato numa atualização da LG, nada acontece: fica a tela da LG,
+  como antes. A Minha TV agora também chama `PalmSystem.activate()` quando é
+  reaberta; antes, abri-la com uma entrada na frente não trazia a Minha TV.
 - O pacote `.ipk` é montado por [`build.mjs`](build.mjs) sem dependências
   (nem o SDK da LG), com o mesmo formato do `ares-package`. Os ícones são
   gerados pelo próprio script.
