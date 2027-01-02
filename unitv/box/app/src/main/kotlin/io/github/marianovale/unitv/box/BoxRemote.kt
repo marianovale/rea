@@ -2,6 +2,7 @@ package io.github.marianovale.unitv.box
 
 import android.content.Context
 import android.os.Environment
+import android.os.PowerManager
 import android.os.StatFs
 import android.util.Log
 import io.github.marianovale.unitv.games.Drive
@@ -70,7 +71,7 @@ object BoxRemote {
         adb.connect()
         device.startFastKeys()
         running = Running(adb, device, server)
-        if (keepAudio(app)) audio.start()
+        if (keepAudio(app)) startAudio(app)
     }
 
     @Synchronized
@@ -99,8 +100,16 @@ object BoxRemote {
     @Synchronized
     fun setKeepAudio(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("keep_audio", on).apply()
-        if (on && running != null) audio.start() else audio.stop()
+        if (on && running != null) startAudio(context) else audio.stop()
     }
+
+    private fun startAudio(context: Context) {
+        val power = context.applicationContext.getSystemService(PowerManager::class.java)
+        audio.start(awake = power::isInteractive)
+    }
+
+    // The box has just gone to sleep or woken up.
+    fun screenChanged() = audio.checkNow()
 
     // How the service started and whether the optical sound is on.
     fun describe(): String = "Início: ${RemoteService.started}\nÁudio óptico: ${audio.status}"
@@ -147,13 +156,4 @@ object BoxRemote {
             .filterIsInstance<Inet4Address>()
             .map { it.hostAddress.orEmpty() }
             .filter { it.isNotEmpty() }
-}
-
-fun duration(milliseconds: Long): String {
-    val seconds = milliseconds / 1000
-    return when {
-        seconds < 120 -> "$seconds s"
-        seconds < 2 * 3600 -> "${seconds / 60} min"
-        else -> "${seconds / 3600} h"
-    }
 }

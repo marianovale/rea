@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.PowerManager
@@ -21,6 +23,9 @@ import java.io.PrintWriter
 class RemoteService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = BoxRemote.screenChanged()
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -60,6 +65,13 @@ class RemoteService : Service() {
                 setReferenceCounted(false)
                 acquire()
             }
+        registerReceiver(
+            screenReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            },
+        )
         KeepRunningJob.schedule(this)
         try {
             BoxRemote.start(this)
@@ -89,6 +101,7 @@ class RemoteService : Service() {
         wifiLock = null
         wakeLock?.release()
         wakeLock = null
+        unregisterReceiver(screenReceiver)
         BoxRemote.stop()
         started = ""
         super.onDestroy()

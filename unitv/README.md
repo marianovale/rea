@@ -215,10 +215,14 @@ instalada pelo computador.
 **Áudio óptico: sempre ativo** (o padrão) mantém a saída óptica ligada com um
 sinal inaudível. Sem isso, o Android desliga a saída alguns segundos depois de
 o som parar, e um conversor óptico → RCA perde o sinal e dá um pulso quando o
-som volta. O app confere o sinal a cada 5 segundos e o refaz se ele parar, por
-exemplo depois do repouso. Toque no botão para voltar ao modo normal. Com um conversor
-estéreo, deixe a saída digital do box em PCM. O chiado com o box desligado vem
-do conversor ou da caixa, não do box.
+som volta. O app confere o sinal a cada 5 segundos e o refaz se ele parar.
+
+Com o box em repouso o app não toca nada: a saída fica desligada, e insistir
+pode fazer a caixa dar um pulso a cada tentativa. Ao ligar, o sinal volta na hora.
+
+Toque no botão para voltar ao modo normal. Com um conversor estéreo, deixe a
+saída digital do box em PCM. O chiado com o box desligado vem do conversor ou da
+caixa, não do box.
 
 ### Diagnóstico pela TV
 
@@ -226,8 +230,8 @@ do conversor ou da caixa, não do box.
 
 - **Início**: o que iniciou o serviço e quanto tempo depois de o box ligar.
   "Quando você abriu o app" quer dizer que ele não iniciou sozinho.
-- **Áudio óptico**: se o sinal está tocando, desde quando e quantas vezes foi
-  refeito.
+- **Áudio óptico**: se o sinal está tocando, desde quando e a hora das últimas
+  vezes em que ele tocou, parou ou o box entrou em repouso.
 - **Bloqueio de apps pelo box**: o que o sistema diz do serviço da Allwinner
   que impede apps de iniciar sozinhos. "Can't find service" quer dizer que o box
   não tem esse serviço.
