@@ -1623,6 +1623,8 @@ test('no signal: the input session and its signal are read as LG\'s app leaves t
   assert.equal(signal.noSignal({ returnValue: true, externalInputId: 'BFEA52AFf0CEFC9ecf6B34A9b9fE0Eb',
     signalState: { videoSignalState: 'bad', screensaverType: 'NO_SIGNAL' } }), true);
   assert.equal(signal.noSignal({ returnValue: true, signalState: { videoSignalState: 'good', screensaverType: '' } }), false);
+  // A device still waking (seen on the Xbox before NO_SIGNAL): not yet.
+  assert.equal(signal.noSignal({ returnValue: true, signalState: { videoSignalState: 'bad', screensaverType: 'NO_SCREEN_SAVER' } }), false);
   assert.equal(signal.noSignal({ returnValue: false, errorCode: 'EXTERNALINPUT_ERROR_1001', errorText: 'Not applicable state' }), null);
   assert.equal(signal.isInputApp('com.webos.app.hdmi4'), true);
   assert.equal(signal.isInputApp('com.webos.app.externalinput.av1'), true);

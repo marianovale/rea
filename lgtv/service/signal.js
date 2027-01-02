@@ -12,8 +12,11 @@
 //     that id shows is the input app's log (/var/log/inputcommon):
 //     "… (com.webos.app.hdmi1) - …onResponseGetVideoState:<id>".
 //
-// GRACE gives a device that is waking up the seconds its HDMI handshake
-// takes. Without a session id (the log changed), nothing happens: LG's own
+// Only NO_SIGNAL counts: while a device is waking the state is first
+// "bad" with NO_SCREEN_SAVER (seen on the Xbox: 3.1 s, then NO_SIGNAL at
+// 4.4 s), so LG has already waited for the HDMI handshake when it says
+// NO_SIGNAL. LG then draws its screen about 1.5 s later; coming back at
+// once (GRACE 0) gets there first. Without a session id (the log changed), nothing happens: LG's own
 // screen stays, as before. ES5 and core modules only (Node.js 0.12).
 var childProcess = require('child_process');
 var fs = require('fs');
@@ -23,7 +26,7 @@ var FOREGROUND = 'luna://com.webos.applicationManager/getForegroundAppInfo';
 var SIGNAL = 'luna://com.webos.service.tv.externaldevice/input/getSignalState';
 var LAUNCH = 'luna://com.webos.applicationManager/launch';
 var LOG = process.env.MINHA_TV_INPUT_LOG || '/var/log/inputcommon';
-var GRACE = Number(process.env.MINHA_TV_NOSIGNAL_GRACE || 4000);
+var GRACE = Number(process.env.MINHA_TV_NOSIGNAL_GRACE || 0);
 var FIND_EVERY = Number(process.env.MINHA_TV_NOSIGNAL_POLL || 1000);
 var FIND_TRIES = 15;
 var RESTART = 5000;
@@ -58,7 +61,7 @@ function sessionFrom(logText, appId) {
 function noSignal(reply) {
   if (!reply || reply.returnValue === false || !reply.signalState) return null;
   var s = reply.signalState;
-  return s.screensaverType === 'NO_SIGNAL' || s.videoSignalState === 'bad';
+  return s.screensaverType === 'NO_SIGNAL';
 }
 
 function readTail(file) {

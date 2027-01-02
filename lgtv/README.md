@@ -558,8 +558,8 @@ encaminhado, para trazer isso para a Minha TV sem mexer na tela original.
   `com.webos.service.tv.externaldevice/input/getSignalState`, como o próprio
   app da LG faz. Esse serviço só responde para a sessão que o app da entrada
   abriu, e o único lugar onde o número dela aparece é o log do app
-  (`/var/log/inputcommon`). Com `NO_SIGNAL` por mais de 4 segundos (o tempo de
-  um aparelho acordar), o servidor abre a Minha TV com
+  (`/var/log/inputcommon`). Assim que ele diz `NO_SIGNAL` (a LG já espera o
+  aparelho acordar antes de dizer isso, e desenha a tela dela 1,5 s depois), o servidor abre a Minha TV com
   `{"noSignal": "com.webos.app.hdmi4"}`, e a tela mostra o aviso dela. Se o log
   mudar de formato numa atualização da LG, nada acontece: fica a tela da LG,
   como antes. A Minha TV agora também chama `PalmSystem.activate()` quando é
