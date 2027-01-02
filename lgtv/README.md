@@ -115,6 +115,11 @@ entrada, jogo, vídeo, música, navegador, configurações) e o nome.
 - **Entradas** lista as entradas da TV com os nomes que você deu a elas (ex.:
   "XBOX"), vindas do gerenciador de entradas da TV. O **ponto colorido**
   marca a entrada que está mandando imagem agora.
+- **Sem sinal:** se a entrada escolhida não tiver imagem (o TV Box ou o Xbox
+  desligado), em vez da tela "Sem Sinal" da LG volta a Minha TV, com uma tela
+  própria que diz qual entrada está sem sinal e oferece **Tentar de novo**
+  (depois de ligar o aparelho) e **Voltar ao início**. O mesmo vale se o
+  aparelho desligar enquanto você assiste.
 - **Descanso:** depois de 30 segundos sem usar o controle, fica só o wallpaper
   e a hora. Qualquer botão traz o resto de volta (esse primeiro toque não
   abre nada). O tempo muda em `idleSeconds` no `config.js` (0 desliga).
@@ -542,6 +547,18 @@ encaminhado, para trazer isso para a Minha TV sem mexer na tela original.
   uma chave, que fica em `/var/lib/webosbrew/minha-tv/ssap-key`. Os botões vão
   pelo canal de botões (`getPointerInputSocket`) e o texto pelo teclado da TV
   (`com.webos.service.ime`).
+- O "sem sinal" é `service/signal.js`, no servidor. Ele segue o app da frente
+  (`applicationManager/getForegroundAppInfo`); quando é o app de uma entrada
+  (`com.webos.app.hdmi1`…), pergunta o sinal a
+  `com.webos.service.tv.externaldevice/input/getSignalState`, como o próprio
+  app da LG faz. Esse serviço só responde para a sessão que o app da entrada
+  abriu, e o único lugar onde o número dela aparece é o log do app
+  (`/var/log/inputcommon`). Com `NO_SIGNAL` por mais de 4 segundos (o tempo de
+  um aparelho acordar), o servidor abre a Minha TV com
+  `{"noSignal": "com.webos.app.hdmi4"}`, e a tela mostra o aviso dela. Se o log
+  mudar de formato numa atualização da LG, nada acontece: fica a tela da LG,
+  como antes. A Minha TV agora também chama `PalmSystem.activate()` quando é
+  reaberta; antes, abri-la com uma entrada na frente não trazia a Minha TV.
 - O pacote `.ipk` é montado por [`build.mjs`](build.mjs) sem dependências
   (nem o SDK da LG), com o mesmo formato do `ares-package`. Os ícones são
   gerados pelo próprio script.
