@@ -65,7 +65,7 @@ def sound() -> str:
     """The app's sounds that Android is playing now."""
     pid = adb("shell", f"pidof {PACKAGE}").strip()
     tracks = adb("shell", "dumpsys media.audio_flinger").splitlines()
-    return " | ".join(track.strip() for track in tracks if re.search(rf"\byes\s+{pid}\b", track))
+    return " | ".join(track.strip() for track in tracks if re.search(rf"\byes\s+{pid}\b", track)) or "silence"
 
 
 def main():
@@ -74,6 +74,22 @@ def main():
     adb("shell", f"am start -W -n {PACKAGE}/.box.MainActivity")
     wait_for("Início: quando você abriu o app.*tocando", 60, report)
     wait_for("yes", 30, sound)
+
+    print("the sound goes on without starting again", flush=True)
+    time.sleep(20)
+    wait_for("tocando há [23]. s; [^;]* tocou$", 10, report)
+
+    print("the box sleeps", flush=True)
+    adb("shell", "input keyevent KEYCODE_SLEEP")
+    wait_for("silence", 10, sound)
+    time.sleep(12)
+    wait_for("silence", 1, sound)
+    wait_for("parado, box em repouso; [^;]* tocou; [^;]* repouso$", 1, report)
+
+    print("the box wakes up", flush=True)
+    adb("shell", "input keyevent KEYCODE_WAKEUP")
+    wait_for("yes", 10, sound)
+    wait_for("tocando", 1, report)
 
     print("the sound system crashes", flush=True)
     as_root()
