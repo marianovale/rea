@@ -270,7 +270,12 @@ da data. A TV busca a cada 30 minutos, de cada fonte o que ela tem de melhor:
 O celular diz de onde veio cada número ("Medido na estação do INMET A537 às
 11:00"). O endereço do INMET não é uma API documentada (é o que o site deles
 usa) e só responde de dentro do Brasil; se ele sair do ar, a TV cai nas outras
-fontes sozinha. Nenhuma fonte pede conta ou chave. **Tirar o clima da TV** desliga.
+fontes sozinha. Nenhuma fonte pede conta ou chave.
+
+Os ícones animados são os [Meteocons](https://github.com/basmilius/weather-icons),
+de Bas Milius (licença MIT, em `app/weather/LICENSE`).
+
+**Tirar o clima da TV** desliga.
 
 ### Box UniTV
 
