@@ -4,13 +4,14 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { get as httpGet, createServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync, inflateSync } from 'node:zlib';
 import { runInNewContext } from 'node:vm';
 import { buildIpk, writeRelease, iconPng, hasAudioTrack } from '../build.mjs';
-import { createHash } from 'node:crypto';
+import { createHash, X509Certificate } from 'node:crypto';
 
 // Loaded as the TV browser loads it: a classic script defining a global.
 const browser = {};
@@ -77,6 +78,7 @@ test('the ipk has the webOS layout for the app, its root service and packageinfo
     assert.ok(serviceId.startsWith(appId + '.'));
     assert.ok(data.has(service + 'service.js'));
     assert.ok(data.has(service + 'update.js'));
+    assert.ok(data.has(service + 'certs.pem'));
     // The updater installs the boot script from the package.
     assert.deepEqual(data.get(service + 'autostart.sh'), readFileSync(new URL('../tv/autostart.sh', import.meta.url)));
     assert.equal(JSON.parse(data.get(service + 'services.json')).services[0].name, serviceId);
@@ -1094,20 +1096,22 @@ if (uri.endsWith('/dev/install')) {
 `;
 
 // The release as GitHub serves it: each download redirects to a file host.
-async function startRelease(files) {
-  const server = createServer((req, res) => {
+async function startRelease(files, tlsOptions) {
+  const scheme = tlsOptions ? 'https' : 'http';
+  const handler = (req, res) => {
     const name = req.url.replace(/^\/releases\/download\/lgtv-latest\//, '');
     if (name !== req.url) {
-      res.writeHead(302, { Location: `http://127.0.0.1:${server.address().port}/assets/${name}` });
+      res.writeHead(302, { Location: `${scheme}://127.0.0.1:${server.address().port}/assets/${name}` });
       res.end();
       return;
     }
     const body = files[req.url.replace(/^\/assets\//, '')];
     res.writeHead(body ? 200 : 404);
     res.end(body);
-  });
+  };
+  const server = tlsOptions ? createHttpsServer(tlsOptions, handler) : createServer(handler);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { url: `http://127.0.0.1:${server.address().port}/releases/download/lgtv-latest/`, close: () => server.close() };
+  return { url: `${scheme}://127.0.0.1:${server.address().port}/releases/download/lgtv-latest/`, close: () => server.close() };
 }
 
 // An installed Minha TV (an older version, with a local background) and a
@@ -1201,5 +1205,70 @@ test('update: a package that does not match version.json is never installed', as
   } finally {
     s.stop();
     f.release.close();
+  }
+});
+
+test('update: the bundled root certificates are valid CAs, for years to come', () => {
+  const pem = readFileSync(new URL('../service/certs.pem', import.meta.url), 'utf8');
+  const certs = pem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g).map((c) => new X509Certificate(c));
+  const names = certs.map((c) => /CN=([^\n]+)/.exec(c.subject)[1]);
+  for (const name of ['USERTrust ECC Certification Authority', 'USERTrust RSA Certification Authority',
+    'Sectigo Public Server Authentication Root E46', 'Sectigo Public Server Authentication Root R46',
+    'DigiCert Global Root G2', 'ISRG Root X1']) {
+    assert.ok(names.includes(name), `missing ${name}`);
+  }
+  for (const cert of certs) {
+    assert.ok(cert.ca, `${cert.subject} is a CA`);
+    assert.equal(cert.subject, cert.issuer, 'a root signs itself');
+    assert.ok(cert.verify(cert.publicKey), 'self-signature holds');
+    assert.ok(new Date(cert.validTo) > new Date('2035-01-01'), `${cert.subject} lasts`);
+  }
+  // Each one is named and fingerprinted above its block.
+  for (const cert of certs) assert.ok(pem.includes(`# SHA-256 ${cert.fingerprint256}`), cert.subject);
+});
+
+// A test CA and a certificate for 127.0.0.1 it signed, made with openssl.
+function testCertificates(dir) {
+  const run = (...args) => execFileSync('openssl', args, { cwd: dir, stdio: 'pipe' });
+  run('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key', '-out', 'ca.pem', '-days', '2', '-subj', '/CN=Minha TV test CA');
+  run('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'host.key', '-out', 'host.csr', '-subj', '/CN=127.0.0.1');
+  writeFileSync(join(dir, 'ext'), 'subjectAltName=IP:127.0.0.1\n');
+  run('x509', '-req', '-in', 'host.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-out', 'host.pem', '-days', '2', '-extfile', 'ext');
+  return { key: readFileSync(join(dir, 'host.key')), cert: readFileSync(join(dir, 'host.pem')), ca: join(dir, 'ca.pem') };
+}
+
+let hasOpenssl = true;
+try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); } catch { hasOpenssl = false; }
+
+test('update: HTTPS to the release trusts the roots the updater loads, not only Node\'s', { skip: !hasOpenssl && 'needs openssl' }, async () => {
+  const f = await updateFixture();
+  f.release.close();
+  const certs = testCertificates(f.dir);
+  const info = readFileSync(join(f.dir, 'release', 'version.json'));
+  const release = await startRelease({ 'version.json': info }, { key: certs.key, cert: certs.cert });
+  const check = async (caFiles) => {
+    const s = await startPhoneServer({ dir: f.dir, lunaSend: FAKE_INSTALLER,
+      env: { ...f.env, MINHA_TV_RELEASE: release.url, MINHA_TV_CA_FILES: caFiles } });
+    try {
+      const events = await followUpdates(s);
+      assert.equal((await s.call('/api/update', { method: 'POST' })).status, 202);
+      const last = (await events.until((e) => ['current', 'failed', 'downloading'].includes(e.state))).pop();
+      events.close();
+      return last;
+    } finally {
+      s.stop({ keep: true });
+    }
+  };
+  try {
+    // The TV's roots without the one that signed the host: the TV's error.
+    const untrusted = await check(fileURLToPath(new URL('../service/certs.pem', import.meta.url)));
+    assert.equal(untrusted.state, 'failed');
+    assert.match(untrusted.message, /não consegui falar com 127\.0\.0\.1 \((UNABLE_TO_GET_ISSUER_CERT_LOCALLY|UNABLE_TO_VERIFY_LEAF_SIGNATURE)\)/);
+    // With it among the loaded roots, the check and the redirect go through.
+    const trusted = await check(`${fileURLToPath(new URL('../service/certs.pem', import.meta.url))}:${certs.ca}`);
+    assert.equal(trusted.state, 'downloading');
+  } finally {
+    release.close();
+    rmSync(f.dir, { recursive: true, force: true });
   }
 });
