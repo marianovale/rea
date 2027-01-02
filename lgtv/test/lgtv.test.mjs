@@ -1415,6 +1415,28 @@ test('weather: the chosen place is fetched, pushed live, searched and turned off
   }
 });
 
+test('weather: Open-Meteo\'s request limit (HTTP 429) is told as such', async () => {
+  const meteo = createServer((req, res) => {
+    res.writeHead(429, { 'Content-Type': 'application/json' });
+    res.end('{"error":true,"reason":"Daily API request limit exceeded. Please try again tomorrow."}');
+  });
+  await new Promise((r) => meteo.listen(0, '127.0.0.1', r));
+  const at = `http://127.0.0.1:${meteo.address().port}`;
+  const s = await startPhoneServer({ env: { MINHA_TV_WEATHER_URL: `${at}/forecast`, MINHA_TV_GEOCODING_URL: `${at}/search` } });
+  try {
+    const search = await s.call('/api/places?q=Rio');
+    assert.equal(search.status, 502);
+    assert.match((await search.json()).error, /limite de pedidos/);
+    const pushed = readEvents(`${s.base}/api/events?t=${s.code}`, (w) => w.some((x) => x && x.error), 'weather');
+    await new Promise((r) => setTimeout(r, 200));
+    await s.call('/api/settings', { method: 'POST', body: { weather: { name: 'Rio', latitude: -22.9, longitude: -43.2 } } });
+    assert.match((await pushed).pop().error, /limite de pedidos/);
+  } finally {
+    s.stop();
+    meteo.close();
+  }
+});
+
 test('weather: a TV without internet gets a reason, not a temperature', async () => {
   const s = await startPhoneServer({ env: { MINHA_TV_WEATHER_URL: 'http://127.0.0.1:9/forecast' } });
   try {

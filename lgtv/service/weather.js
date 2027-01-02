@@ -100,11 +100,17 @@ function parsePlaces(reply) {
   return out;
 }
 
+// Open-Meteo answers 429 when an address used up its daily requests (seen
+// as {"error":true,"reason":"Daily API request limit exceeded…"}).
+function failure(err) {
+  return err.status === 429 ? new Error('o Open-Meteo atingiu o limite de pedidos; tento de novo mais tarde') : err;
+}
+
 function search(query, done) {
   var q = typeof query === 'string' ? query.trim().slice(0, 80) : '';
   if (q.length < 2) { done(null, []); return; }
   net.getJson(GEOCODING + '?name=' + encodeURIComponent(q) + '&count=8&language=pt&format=json', MAX_REPLY,
-    function (err, reply) { done(err, err ? null : parsePlaces(reply)); });
+    function (err, reply) { done(err && failure(err), err ? null : parsePlaces(reply)); });
 }
 
 // ---- The weather now, refreshed for the chosen place ---------------------
@@ -133,7 +139,7 @@ function refresh() {
       now = parsed;
     } else if (!now || now.place !== p.name || now.error) {
       // Keeps the last reading for the same place through a short outage.
-      now = { place: p.name, error: err ? err.message : 'resposta sem a temperatura' };
+      now = { place: p.name, error: err ? failure(err).message : 'resposta sem a temperatura' };
     }
     listener(now);
     timer = setTimeout(refresh, parsed ? REFRESH : RETRY);
