@@ -148,3 +148,9 @@ button.row { width: 100%; color: inherit; font: inherit; text-align: left; }
   color: #ffb4a8;
 }
 .row.pick { cursor: pointer; }
+
+.photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 12px 0; }
+.photo { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: #000 center / cover no-repeat; }
+.photo.fit { background-size: contain; }
+.photo .icon-btn { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; font-size: 12px; border-radius: 50%; background: rgba(0, 0, 0, 0.55); }
+.photo .sub { position: absolute; left: 6px; bottom: 4px; color: rgba(255, 255, 255, 0.8); text-shadow: 0 1px 3px #000; }

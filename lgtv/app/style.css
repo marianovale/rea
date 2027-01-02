@@ -355,4 +355,36 @@ body.wallpaper #hero { display: none; }
 body.idle #ui { opacity: 0; }
 body.idle #ambient { opacity: 1; }
 
+/* The album: two photos crossfade, on black; the time stays readable. */
+#album {
+  background: #000;
+  opacity: 0;
+  transition: opacity 0.8s ease-out;
+  pointer-events: none;
+}
+#album .photo {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+  opacity: 0;
+  transition: opacity 1.6s ease-in-out;
+}
+#album .photo.fit { background-size: contain; }
+#album .photo.on { opacity: 1; }
+#album::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 460px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0));
+}
+body.idle.photos #album { opacity: 1; }
+
 [hidden] { display: none !important; }

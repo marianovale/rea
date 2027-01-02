@@ -14,6 +14,11 @@
 //   POST /api/themes/ID/media/FILE     { fit: 'fill' | 'fit' }       (code)
 //   DELETE /api/themes/ID/media/FILE   remove one                    (code)
 //   GET  /media/ID/FILE    an upload, with byte ranges for video     (code)
+//   GET  /api/photos       the idle screen's album (album.js)        (code)
+//   PUT  /api/photos?name=…&fit=fill|fit  add a photo                (code)
+//   POST /api/photos/FILE  { fit: 'fill' | 'fit' }                   (code)
+//   DELETE /api/photos/FILE  remove one                              (code)
+//   GET  /media/album/FILE a photo of the album                      (code)
 //   GET  /api/update       installed version and update progress     (code)
 //   POST /api/update       update from GitHub (update.js)            (code)
 //
@@ -24,6 +29,7 @@ var path = require('path');
 var url = require('url');
 var common = require('./common');
 var update = require('./update');
+var album = require('./album');
 
 var MAX_BODY = 64 * 1024;
 var PHONE_DIR = path.join(__dirname, 'phone');
@@ -80,6 +86,10 @@ function broadcastThemes() {
   push('settings', common.readSettings().settings);
 }
 
+function broadcastPhotos() {
+  push('photos', album.list());
+}
+
 // Wraps a callback that runs later, outside handle()'s try/catch.
 function guard(res, fn) {
   return function () {
@@ -133,12 +143,9 @@ function createTheme(req, res) {
 }
 
 // Streams the body to a temp file, enforcing the declared size, the upload
-// limit and the free space; the file is checked by its bytes afterwards.
-function upload(req, res, id, displayName, fit) {
-  if (!common.listCustom().some(function (d) { return d.id === id; })) {
-    sendJson(res, 404, { error: 'tema não encontrado' });
-    return;
-  }
+// limit and the free space; take(tmp) then checks the file by its bytes and
+// keeps it, returning the reply or { error }.
+function receive(req, res, take) {
   var size = Number(req.headers['content-length']);
   if (!(size > 0)) { sendJson(res, 411, { error: 'falta o tamanho do arquivo' }); return; }
   if (size > common.MAX_UPLOAD) { sendJson(res, 413, { error: 'arquivo grande demais (máximo 50 MB)' }); return; }
@@ -172,12 +179,53 @@ function upload(req, res, id, displayName, fit) {
       sendJson(res, 400, { error: 'envio incompleto' });
       return;
     }
-    var result = common.addMedia(id, tmp, displayName, fit);
+    var result = take(tmp);
     if (result.error) { sendJson(res, 400, { error: result.error }); return; }
-    broadcastThemes();
-    sendJson(res, 200, { theme: result.theme, file: result.file });
+    sendJson(res, 200, result);
   }));
   req.pipe(out);
+}
+
+function upload(req, res, id, displayName, fit) {
+  if (!common.listCustom().some(function (d) { return d.id === id; })) {
+    sendJson(res, 404, { error: 'tema não encontrado' });
+    return;
+  }
+  receive(req, res, function (tmp) {
+    var result = common.addMedia(id, tmp, displayName, fit);
+    if (!result.error) broadcastThemes();
+    return result;
+  });
+}
+
+function photos(req, res, parsed, parts) {
+  var file = parts[3] && decodeURIComponent(parts[3]);
+  if (parts.length === 3 && req.method === 'GET') { sendJson(res, 200, { photos: album.list() }); return true; }
+  if (parts.length === 3 && req.method === 'PUT') {
+    receive(req, res, function (tmp) {
+      var result = album.add(tmp, parsed.query.name, parsed.query.fit);
+      if (!result.error) broadcastPhotos();
+      return result;
+    });
+    return true;
+  }
+  if (parts.length === 4 && req.method === 'POST') {
+    readBody(req, res, guard(res, function (body) {
+      var input;
+      try { input = JSON.parse(body); } catch (e) { sendJson(res, 400, { error: 'JSON inválido' }); return; }
+      if (!album.setFit(file, input && input.fit)) { sendJson(res, 400, { error: 'foto ou enquadramento inválido' }); return; }
+      broadcastPhotos();
+      sendJson(res, 200, { file: file, fit: input.fit });
+    }));
+    return true;
+  }
+  if (parts.length === 4 && req.method === 'DELETE') {
+    if (!album.remove(file)) { sendJson(res, 404, { error: 'foto não encontrada' }); return true; }
+    broadcastPhotos();
+    sendJson(res, 200, { deleted: file });
+    return true;
+  }
+  return false;
 }
 
 function setFit(req, res, id, file) {
@@ -229,6 +277,7 @@ function events(req, res) {
   res.write('event: themes\ndata: ' + JSON.stringify(common.listCustom()) + '\n\n');
   res.write('event: settings\ndata: ' + JSON.stringify(common.readSettings().settings) + '\n\n');
   res.write('event: update\ndata: ' + JSON.stringify(update.status()) + '\n\n');
+  res.write('event: photos\ndata: ' + JSON.stringify(album.list()) + '\n\n');
   listeners.push(res);
   // A comment every 25 s keeps idle connections from being dropped.
   var ping = setInterval(function () { res.write(': ping\n\n'); }, 25000);
@@ -262,7 +311,9 @@ function handle(req, res) {
     return;
   }
   if (media) {
-    var mediaFile = req.method === 'GET' && common.mediaPath(decodeURIComponent(media[1]), decodeURIComponent(media[2]));
+    var owner = decodeURIComponent(media[1]);
+    var name = decodeURIComponent(media[2]);
+    var mediaFile = req.method === 'GET' && (owner === 'album' ? album.mediaPath(name) : common.mediaPath(owner, name));
     if (!mediaFile) { sendJson(res, 404, { error: 'não encontrado' }); return; }
     serveMedia(req, res, mediaFile);
     return;
@@ -292,6 +343,7 @@ function handle(req, res) {
     if (req.method === 'POST') { createTheme(req, res); return; }
   }
   var parts = route.split('/'); // ['', 'api', 'themes', ID, 'media', FILE]
+  if (parts[2] === 'photos' && photos(req, res, parsed, parts)) return;
   if (parts[2] === 'themes' && parts[3]) {
     var id = decodeURIComponent(parts[3]);
     if (parts.length === 4 && req.method === 'DELETE') {

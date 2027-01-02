@@ -69,6 +69,12 @@ var CONFIG = {
   // wallpaper e a hora (0 desliga). Qualquer botão traz o resto de volta.
   idleSeconds: 30,
 
+  // No descanso, as fotos enviadas pelo celular (seção Descanso da página do
+  // celular) passam uma depois da outra, com a hora por cima. Sem fotos no
+  // álbum, fica o wallpaper.
+  idlePhotos: true,
+  photoSeconds: 20,
+
   // Relógio no canto superior direito (e na tela de descanso).
   showClock: true
 };

@@ -554,6 +554,8 @@ test('phone settings: changes are validated against what the app offers', () => 
       wallpaper: { duna: 'dune-film-2021-1080.mp4', diablo4: 'none', noite: null },
       favorites: ['netflix', 'com.webos.app.hdmi3', 'netflix'],
       idleSeconds: 60,
+      idlePhotos: false,
+      photoSeconds: 60,
       somethingElse: true,
     }, themes);
     assert.deepEqual(Array.from(ok.errors), []);
@@ -562,14 +564,18 @@ test('phone settings: changes are validated against what the app offers', () => 
       wallpaper: { duna: 'dune-film-2021-1080.mp4', diablo4: 'none', noite: null },
       favorites: ['netflix', 'com.webos.app.hdmi3'], // duplicates dropped
       idleSeconds: 60,
+      idlePhotos: false,
+      photoSeconds: 60,
     });
     const bad = common.validate({
       theme: 'nope',
       wallpaper: { duna: '../../etc/passwd', nope: 'x.mp4' },
       favorites: ['ok', 'not ok!'],
       idleSeconds: 99999,
+      idlePhotos: 'sim',
+      photoSeconds: 2,
     }, themes);
-    assert.equal(bad.errors.length, 5);
+    assert.equal(bad.errors.length, 7);
     assert.equal(bad.settings.theme, undefined);
     assert.equal(bad.settings.favorites, undefined);
     // null puts a theme's wallpaper back to its default.
@@ -892,6 +898,45 @@ test('phone server: create a theme, upload, serve with byte ranges, delete', asy
     assert.equal((await s.call(media)).status, 404);
     assert.equal((await s.call(`/api/themes/${id}`, { method: 'DELETE' })).status, 200);
     assert.deepEqual((await (await s.call('/api/themes')).json()).themes, []);
+  } finally {
+    s.stop();
+  }
+});
+
+const FAKE_JPG = Buffer.concat([Buffer.from('ffd8ffe000104a464946', 'hex'), Buffer.alloc(64)]);
+
+test('phone server: the idle album takes photos only, serves, refits and removes them', async () => {
+  const s = await startPhoneServer();
+  try {
+    const put = (bytes, name) => fetch(`${s.base}/api/photos?name=${encodeURIComponent(name)}&fit=fit`, {
+      method: 'PUT', headers: { 'X-Token': s.code }, body: bytes,
+    });
+    assert.deepEqual(await (await s.call('/api/photos')).json(), { photos: [] });
+    const video = await put(fakeMp4(), 'Vídeo');
+    assert.equal(video.status, 400);
+    assert.match((await video.json()).error, /só de fotos/);
+
+    const pushed = readEvents(`${s.base}/api/events?t=${s.code}`, (seen) => seen.some((x) => x.length === 1), 'photos');
+    await new Promise((r) => setTimeout(r, 200)); // let the listener connect
+    const ok = await (await put(FAKE_JPG, '  Praia   2024 ')).json();
+    assert.match(ok.file, /^[0-9a-f]{16}\.jpg$/);
+    assert.deepEqual((await pushed).pop(), [{ file: ok.file, name: 'Praia 2024', fit: 'fit' }]);
+
+    const media = `/media/album/${ok.file}`;
+    assert.equal((await s.call(media, { token: null })).status, 401);
+    const got = await s.call(media);
+    assert.equal(got.headers.get('content-type'), 'image/jpeg');
+    assert.deepEqual(Buffer.from(await got.arrayBuffer()), FAKE_JPG);
+    assert.equal((await s.call('/media/album/..%2Fsettings.json')).status, 404);
+
+    assert.equal((await s.call(`/api/photos/${ok.file}`, { method: 'POST', body: { fit: 'fill' } })).status, 200);
+    assert.equal((await s.call(`/api/photos/${ok.file}`, { method: 'POST', body: { fit: 'zoom' } })).status, 400);
+    assert.equal((await (await s.call('/api/photos')).json()).photos[0].fit, 'fill');
+
+    assert.equal((await s.call(`/api/photos/${ok.file}`, { method: 'DELETE' })).status, 200);
+    assert.equal((await s.call(`/api/photos/${ok.file}`, { method: 'DELETE' })).status, 404);
+    assert.equal((await s.call(media)).status, 404);
+    assert.deepEqual(await (await s.call('/api/photos')).json(), { photos: [] });
   } finally {
     s.stop();
   }

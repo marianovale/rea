@@ -763,6 +763,9 @@
     source.addEventListener('settings', function (e) {
       try { applyRemote(JSON.parse(e.data)); } catch (err) { /* ignore a bad frame */ }
     });
+    source.addEventListener('photos', function (e) {
+      try { setPhotos(JSON.parse(e.data)); } catch (err) { /* ignore a bad frame */ }
+    });
     source.addEventListener('update', function (e) {
       try { onUpdate(JSON.parse(e.data)); } catch (err) { /* ignore a bad frame */ }
     });
@@ -781,6 +784,11 @@
     if (s.idleSeconds !== undefined && s.idleSeconds !== idleSecondsSetting()) {
       CONFIG.idleSeconds = s.idleSeconds;
       armIdle();
+    }
+    if (s.photoSeconds !== undefined) CONFIG.photoSeconds = s.photoSeconds;
+    if (s.idlePhotos !== undefined && s.idlePhotos !== (CONFIG.idlePhotos !== false)) {
+      CONFIG.idlePhotos = s.idlePhotos;
+      albumChanged();
     }
     var wallChanged = s.wallpaper && JSON.stringify(s.wallpaper) !== JSON.stringify(state.wallpaper);
     if (wallChanged) {
@@ -876,17 +884,123 @@
 
   function armIdle() {
     clearTimeout(idleTimer);
-    if (idleMs() && !document.hidden) {
-      idleTimer = setTimeout(function () { document.body.classList.add('idle'); }, idleMs());
-    }
+    if (idleMs() && !document.hidden) idleTimer = setTimeout(enterIdle, idleMs());
+  }
+
+  function enterIdle() {
+    document.body.classList.add('idle');
+    startAlbum();
   }
 
   // Returns true when this input only woke the screen.
   function wake() {
     var wasIdle = isIdle();
     document.body.classList.remove('idle');
+    stopAlbum();
     armIdle();
     return wasIdle;
+  }
+
+  // ---- Album --------------------------------------------------------------
+
+  // Photos sent from the phone (album.js on the server) pass one after
+  // another on the idle screen, in a shuffled order, with the time over
+  // them. With no photos, or without the server, the wallpaper stays. The
+  // backdrop's video and particles stop while photos cover them.
+  var album = { photos: [], order: [], at: 0, timer: null, showing: false, shown: false, front: 0, run: 0 };
+
+  function albumOn() {
+    return !!sync.base && CONFIG.idlePhotos !== false && album.photos.length > 0;
+  }
+
+  function photoUrl(p) {
+    return sync.base + '/media/album/' + encodeURIComponent(p.file) + '?t=' + sync.token;
+  }
+
+  function shuffled(list) {
+    var out = list.slice();
+    for (var i = out.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var t = out[i];
+      out[i] = out[j];
+      out[j] = t;
+    }
+    return out;
+  }
+
+  // Loads the next photo and crossfades to it once it is decoded, so a slow
+  // file never shows half drawn. A photo that fails is skipped.
+  function nextPhoto() {
+    if (!album.showing) return;
+    if (album.at >= album.order.length) {
+      album.order = shuffled(album.photos);
+      album.at = 0;
+    }
+    var photo = album.order[album.at++];
+    var run = album.run;
+    var img = new Image();
+    img.onload = function () {
+      if (run !== album.run) return;
+      placePhoto(photo, img.src);
+      album.timer = setTimeout(nextPhoto, (CONFIG.photoSeconds || 20) * 1000);
+    };
+    img.onerror = function () {
+      if (run === album.run) album.timer = setTimeout(nextPhoto, 1000);
+    };
+    img.src = photoUrl(photo);
+  }
+
+  function placePhoto(photo, src) {
+    var nodes = document.querySelectorAll('#album .photo');
+    var next = nodes[1 - album.front];
+    next.style.backgroundImage = 'url("' + src + '")';
+    next.classList.toggle('fit', photo.fit === 'fit');
+    next.classList.add('on');
+    nodes[album.front].classList.remove('on');
+    album.front = 1 - album.front;
+    if (!album.shown) {
+      album.shown = true;
+      document.body.classList.add('photos');
+      backdropShown();
+    }
+  }
+
+  function startAlbum() {
+    if (album.showing || !albumOn()) return;
+    album.showing = true;
+    album.run++;
+    nextPhoto();
+  }
+
+  function stopAlbum() {
+    if (!album.showing) return;
+    album.showing = false;
+    album.run++;
+    clearTimeout(album.timer);
+    document.body.classList.remove('photos');
+    if (album.shown) {
+      album.shown = false;
+      backdropShown();
+    }
+    var nodes = document.querySelectorAll('#album .photo');
+    for (var i = 0; i < nodes.length; i++) nodes[i].classList.remove('on');
+  }
+
+  function backdropShown() {
+    Themes.setShown(!document.hidden && !album.shown, CONFIG.effects !== false);
+  }
+
+  // The album or its setting changed: follow it, also in the middle of idle.
+  function albumChanged() {
+    album.order = [];
+    album.at = 0;
+    if (!albumOn()) stopAlbum();
+    else if (isIdle()) startAlbum();
+  }
+
+  function setPhotos(list) {
+    album.photos = list || [];
+    albumChanged();
   }
 
   // ---- Keys ---------------------------------------------------------------
@@ -992,7 +1106,8 @@
       refresh();
     });
     document.addEventListener('visibilitychange', function () {
-      Themes.onVisibility(CONFIG.effects !== false);
+      if (document.hidden) stopAlbum();
+      backdropShown();
       if (document.hidden) {
         clearTimeout(idleTimer);
       } else {

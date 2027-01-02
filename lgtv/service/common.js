@@ -130,6 +130,8 @@ function defaults(app) {
     theme: c.theme,
     favorites: c.favorites || [],
     idleSeconds: c.idleSeconds === undefined ? 30 : c.idleSeconds,
+    idlePhotos: c.idlePhotos !== false,
+    photoSeconds: c.photoSeconds || 20,
     wallpaper: c.background || {}
   };
 }
@@ -229,6 +231,17 @@ function validate(input, themes) {
     else errors.push('tempo de descanso inválido');
   }
 
+  if (input.idlePhotos !== undefined) {
+    if (typeof input.idlePhotos === 'boolean') out.idlePhotos = input.idlePhotos;
+    else errors.push('fotos no descanso inválido');
+  }
+
+  if (input.photoSeconds !== undefined) {
+    var p = input.photoSeconds;
+    if (typeof p === 'number' && p % 1 === 0 && p >= 5 && p <= 3600) out.photoSeconds = p;
+    else errors.push('tempo de cada foto inválido');
+  }
+
   return { settings: out, errors: errors };
 }
 
@@ -238,6 +251,8 @@ function merge(current, change) {
   if (change.theme !== undefined) next.theme = change.theme;
   if (change.favorites !== undefined) next.favorites = change.favorites;
   if (change.idleSeconds !== undefined) next.idleSeconds = change.idleSeconds;
+  if (change.idlePhotos !== undefined) next.idlePhotos = change.idlePhotos;
+  if (change.photoSeconds !== undefined) next.photoSeconds = change.photoSeconds;
   if (change.wallpaper) {
     next.wallpaper = next.wallpaper || {};
     var keys = Object.keys(change.wallpaper);
@@ -522,6 +537,8 @@ module.exports = {
   rmrf: rmrf,
   luna: luna,
   listCustom: listCustom,
+  cleanName: cleanName,
+  cleanFit: cleanFit,
   setFit: setFit,
   createCustom: createCustom,
   deleteCustom: deleteCustom,

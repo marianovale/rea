@@ -4,7 +4,8 @@
 (function () {
   var code = (location.hash.match(/t=([0-9a-f]+)/) || [])[1] || '';
   var IDLE = [[0, 'Desligado'], [15, '15 s'], [30, '30 s'], [60, '1 min'], [120, '2 min'], [300, '5 min']];
-  var state = { settings: {}, defaults: {}, catalog: null };
+  var PHOTO_SECONDS = [[10, '10 s'], [20, '20 s'], [60, '1 min'], [300, '5 min']];
+  var state = { settings: {}, defaults: {}, catalog: null, photos: [] };
 
   function $(id) { return document.getElementById(id); }
 
@@ -61,6 +62,8 @@
       theme: s.theme || d.theme,
       favorites: s.favorites || d.favorites || [],
       idleSeconds: s.idleSeconds !== undefined ? s.idleSeconds : d.idleSeconds,
+      idlePhotos: s.idlePhotos !== undefined ? s.idlePhotos : d.idlePhotos,
+      photoSeconds: s.photoSeconds !== undefined ? s.photoSeconds : d.photoSeconds,
       wallpaper: wallpaper
     };
   }
@@ -207,14 +210,16 @@
 
   function uploadFile(themeId, file, fit, onProgress) {
     var name = file.name.replace(/\.[^.]+$/, '');
-    return shrink(file).then(function (body) { return send(themeId, body, name, fit, onProgress); });
+    return shrink(file).then(function (body) {
+      return send('/api/themes/' + encodeURIComponent(themeId) + '/media?name=' + encodeURIComponent(name) +
+        '&fit=' + fit, body, onProgress);
+    });
   }
 
-  function send(themeId, body, name, fit, onProgress) {
+  function send(route, body, onProgress) {
     return new Promise(function (resolve, reject) {
       var xhr = new XMLHttpRequest();
-      xhr.open('PUT', '/api/themes/' + encodeURIComponent(themeId) + '/media?name=' + encodeURIComponent(name) +
-        '&fit=' + fit);
+      xhr.open('PUT', route);
       xhr.setRequestHeader('X-Token', code);
       xhr.upload.onprogress = function (e) { if (e.lengthComputable) onProgress(e.loaded / e.total); };
       xhr.onload = function () {
@@ -490,13 +495,86 @@
   }
 
   function renderIdle(eff) {
-    var box = $('idle');
+    chips($('idle'), IDLE, eff.idleSeconds, function (n) { save({ idleSeconds: n }); });
+  }
+
+  function chips(box, options, current, pick) {
     box.innerHTML = '';
-    IDLE.forEach(function (opt) {
-      var b = el('button', 'chip' + (opt[0] === eff.idleSeconds ? ' on' : ''), opt[1]);
-      b.onclick = function () { save({ idleSeconds: opt[0] }); };
+    options.forEach(function (opt) {
+      var b = el('button', 'chip' + (opt[0] === current ? ' on' : ''), opt[1]);
+      b.onclick = function () { pick(opt[0]); };
       box.appendChild(b);
     });
+  }
+
+  // ---- The idle screen's album --------------------------------------------
+
+  function renderPhotos(eff) {
+    chips($('photo-on'), [[true, 'Ligado'], [false, 'Desligado']], eff.idlePhotos,
+      function (on) { save({ idlePhotos: on }); });
+    chips($('photo-seconds'), PHOTO_SECONDS, eff.photoSeconds,
+      function (n) { save({ photoSeconds: n }); });
+    var box = $('photos');
+    box.innerHTML = '';
+    state.photos.forEach(function (p) {
+      var tile = el('div', 'photo' + (p.fit === 'fit' ? ' fit' : ''));
+      tile.style.backgroundImage = 'url("/media/album/' + encodeURIComponent(p.file) + '?t=' + code + '")';
+      tile.title = p.name;
+      tile.appendChild(el('span', 'sub', FIT_LABEL[p.fit === 'fit' ? 'fit' : 'fill']));
+      tile.onclick = function () {
+        api('POST', '/api/photos/' + encodeURIComponent(p.file), { fit: p.fit === 'fit' ? 'fill' : 'fit' })
+          .then(function () { status('salvo na TV', 'ok'); })
+          .catch(function (err) { fail(err.message); });
+      };
+      var del = el('button', 'icon-btn', '✕');
+      del.title = 'Tirar esta foto da TV';
+      del.onclick = function (e) {
+        e.stopPropagation();
+        if (!confirm('Tirar esta foto da TV?')) return;
+        api('DELETE', '/api/photos/' + encodeURIComponent(p.file))
+          .then(function () { status('apagada', 'ok'); })
+          .catch(function (err) { fail(err.message); });
+      };
+      tile.appendChild(del);
+      box.appendChild(tile);
+    });
+  }
+
+  // Sends the chosen photos one at a time, shrunk like the theme photos.
+  function initPhotos() {
+    var input = $('photo-add');
+    var label = $('photo-add-label');
+    input.onchange = function () {
+      var files = Array.prototype.slice.call(input.files);
+      input.value = '';
+      var sent = 0;
+      var problems = [];
+      var chain = Promise.resolve();
+      files.forEach(function (file, i) {
+        chain = chain.then(function () {
+          var problem = checkFile(file);
+          if (!problem && !/^image\//.test(file.type)) problem = 'O álbum é só de fotos.';
+          if (problem) { problems.push(file.name + ': ' + problem); return null; }
+          var prefix = files.length > 1 ? 'Enviando ' + (i + 1) + ' de ' + files.length + '… ' : 'Enviando… ';
+          label.textContent = prefix;
+          return measure(file)
+            .then(function (size) { return shrink(file).then(function (body) { return { size: size, body: body }; }); })
+            .then(function (ready) {
+              return send('/api/photos?name=' + encodeURIComponent(file.name.replace(/\.[^.]+$/, '')) +
+                '&fit=' + suggestFit(ready.size), ready.body, function (p) {
+                label.textContent = prefix + Math.round(p * 100) + '%';
+              });
+            })
+            .then(function () { sent++; })
+            .catch(function (err) { problems.push(file.name + ': ' + err.message); });
+        });
+      });
+      chain.then(function () {
+        label.textContent = 'Adicionar fotos';
+        if (problems.length) fail(problems.join(' · '));
+        else status(sent === 1 ? 'foto enviada' : sent + ' fotos enviadas', 'ok');
+      });
+    };
   }
 
   function render() {
@@ -505,6 +583,7 @@
     renderWalls(eff);
     renderFavorites(eff);
     renderIdle(eff);
+    renderPhotos(eff);
   }
 
   var UPDATE_BUSY = { checking: true, downloading: true, installing: true, restarting: true };
@@ -544,6 +623,10 @@
       render();
       status('conectado', 'ok');
     });
+    source.addEventListener('photos', function (e) {
+      state.photos = JSON.parse(e.data);
+      if (state.catalog) render();
+    });
     // Progress of an update; after one, the restarted server says how it went.
     source.addEventListener('update', function (e) { renderUpdate(JSON.parse(e.data)); });
     source.onerror = function () { status('reconectando…'); };
@@ -561,6 +644,7 @@
     $('main').hidden = false;
     initCreate();
     initUpdate();
+    initPhotos();
     render();
     status('conectado', 'ok');
     listen();
