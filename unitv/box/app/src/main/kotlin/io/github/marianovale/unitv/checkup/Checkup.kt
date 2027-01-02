@@ -41,6 +41,7 @@ class Checkup(
     private val apps: () -> List<InstalledApp>,
     private val space: () -> Space,
     private val sha1: (apk: String) -> String,
+    private val adbAsksPermission: () -> Boolean,
     private val version: String,
     private val hostName: (InetAddress) -> String = InetAddress::getCanonicalHostName,
     private val now: () -> Long = System::currentTimeMillis,
@@ -65,7 +66,7 @@ class Checkup(
         // Fails here when the box does not answer.
         val system = shell.run(
             "getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.version.security_patch; " +
-                "getprop ro.adb.secure; getprop ro.build.tags; getprop ro.build.fingerprint; getenforce",
+                "getprop ro.build.tags; getprop ro.build.fingerprint; getenforce",
         ).lines().map { it.trim() } + List(SYSTEM_FACTS) { "" }
         val findings = mutableListOf<Finding>()
 
@@ -97,7 +98,8 @@ class Checkup(
         val owners = owners(installed, processes, processMemory, traffic, sockets)
 
         findings += threats(installed, files)
-        findings += settings(adbSecure = system[3], tags = system[4], selinux = system[6], files)
+        read("se a depuração ADB pede autorização", null) { adbAsksPermission() }?.let { findings += adb(it) }
+        findings += settings(tags = system[3], selinux = system[5], files)
         findings += network(owners)
         findings.sortBy { it.level }
 
@@ -247,22 +249,18 @@ class Checkup(
         return found
     }
 
-    private fun settings(adbSecure: String, tags: String, selinux: String, files: Map<String, Boolean?>?) =
+    private fun adb(asksPermission: Boolean) = if (asksPermission) {
+        Finding(Level.OK, "Depuração ADB protegida", "Só comandam o box os aparelhos que você autorizou na TV.")
+    } else {
+        Finding(
+            Level.BAD,
+            "Depuração ADB sem autorização",
+            "Qualquer aparelho da sua rede pode comandar o box. Redes de vírus como a Kimwolf se espalham assim.",
+        )
+    }
+
+    private fun settings(tags: String, selinux: String, files: Map<String, Boolean?>?) =
         buildList {
-            add(
-                when (adbSecure) {
-                    "1" -> Finding(
-                        Level.OK,
-                        "Depuração ADB protegida",
-                        "Só comandam o box os aparelhos que você autorizou na TV.",
-                    )
-                    else -> Finding(
-                        Level.BAD,
-                        "Depuração ADB sem senha",
-                        "Qualquer aparelho da sua rede pode comandar o box. Redes de vírus como a Kimwolf se espalham assim.",
-                    )
-                },
-            )
             if ("test-keys" in tags) {
                 add(
                     Finding(
@@ -346,8 +344,8 @@ class Checkup(
         installed: List<InstalledApp>,
     ): String = buildString {
         appendLine("Check-up do box, Controle UniTV $version")
-        appendLine("${system[0]}, Android ${system[1]}, correções de segurança de ${system[2]}, ${system[4]}, ${system[6]}")
-        appendLine(system[5])
+        appendLine("${system[0]}, Android ${system[1]}, correções de segurança de ${system[2]}, ${system[3]}, ${system[5]}")
+        appendLine(system[4])
         appendLine()
         findings.forEach { appendLine("[${it.level}] ${it.title}: ${it.detail}") }
         appendLine()
@@ -380,7 +378,7 @@ class Checkup(
         get() = packageName == "android" || RECOGNIZED.any { packageName.startsWith(it) }
 
     private companion object {
-        const val SYSTEM_FACTS = 7
+        const val SYSTEM_FACTS = 6
         const val TRAFFIC_HOURS = 48L
         const val MUCH_SENT = 100_000_000L
         const val LOOKUP_SECONDS = 4L

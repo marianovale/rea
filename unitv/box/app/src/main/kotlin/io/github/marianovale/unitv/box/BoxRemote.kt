@@ -73,6 +73,7 @@ object BoxRemote {
             apps = { installedApps(app) },
             space = { StatFs(Environment.getDataDirectory().path).let { Space(it.totalBytes, it.availableBytes) } },
             sha1 = ::sha1,
+            adbAsksPermission = adb::asksPermission,
             version = app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty(),
         )
         val api = Api(device, games, checkup, token = { token(app) }, html = { html })

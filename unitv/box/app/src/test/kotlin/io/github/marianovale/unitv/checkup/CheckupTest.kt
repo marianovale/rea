@@ -14,7 +14,6 @@ import kotlin.test.assertNull
 // A healthy box. Each test changes what it needs.
 class BoxShell : Shell {
     override val connected = true
-    var adbSecure = "1"
     var tags = "release-keys"
     var present = setOf<String>()
     var hidden = setOf<String>()
@@ -26,7 +25,7 @@ class BoxShell : Shell {
         if (failing.any { it in command }) throw IOException("Permission denied")
         return when {
             command.startsWith("getprop") ->
-                "V10\n10\n2020-08-05\n$adbSecure\n$tags\nAllwinner/v10/v10:10/QP1A.191105.004/1:user/$tags\nEnforcing\n"
+                "V10\n10\n2020-08-05\n$tags\nAllwinner/v10/v10:10/QP1A.191105.004/1:user/$tags\nEnforcing\n"
             command.startsWith("ls -d ") -> command.removePrefix("ls -d ").substringBefore(" 2>").split(" ").joinToString("\n") {
                 when (it) {
                     in present -> it
@@ -76,10 +75,11 @@ class CheckupTest {
         boxApp("com.netflix.ninja", 10060, "Netflix", factory = false, Power.INTERNET),
     )
     private var digest: () -> String = { "00" }
+    private var adbAsks: () -> Boolean = { true }
     private val now = 1_800_000_000L
 
     private fun run() = Checkup(
-        shell, { apps }, { Space(8_000_000_000, 3_000_000_000) }, { digest() }, "1.16",
+        shell, { apps }, { Space(8_000_000_000, 3_000_000_000) }, { digest() }, { adbAsks() }, "1.16",
         hostName = { if (it.hostAddress == "93.184.216.34") "example.com" else it.hostAddress }, now = { now * 1000 },
     ).run()
 
@@ -138,10 +138,10 @@ class CheckupTest {
 
     @Test
     fun `unsafe settings of the system are told`() {
-        shell.adbSecure = ""
+        adbAsks = { false }
         shell.tags = "test-keys"
         val report = run()
-        assertEquals(listOf<Any?>("Depuração ADB sem senha"), report.titles("bad"))
+        assertEquals(listOf<Any?>("Depuração ADB sem autorização"), report.titles("bad"))
         assertEquals(listOf<Any?>("Sistema assinado com chave pública"), report.titles("look"))
     }
 
@@ -195,6 +195,9 @@ class CheckupTest {
         // Without the files, a box is not said to be clean.
         assertEquals(listOf<Any?>("Depuração ADB protegida"), report.titles("ok"))
         assertEquals(150_000L * 1024, report.owner("TV")["memory"])
+
+        adbAsks = { throw IOException("timeout") }
+        assertEquals("Não consegui ver se a depuração ADB pede autorização", run().titles("unknown").last())
 
         shell.failing += "getprop"
         assertFailsWith<IOException> { run() }

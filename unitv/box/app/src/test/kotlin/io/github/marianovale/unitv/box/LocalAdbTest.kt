@@ -73,6 +73,25 @@ class LocalAdbTest {
     }
 
     @Test
+    fun tellsWhetherAdbAsksAStrangerForPermission() {
+        val open = FakeAdbd { error("no command") }.also { adbd = it }
+        assertEquals(false, LocalAdb(keys, open.port).asksPermission())
+
+        fun answering(answer: String) = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            thread(isDaemon = true) {
+                server.accept().use {
+                    it.getInputStream().readNBytes(24 + 7)
+                    it.getOutputStream().write(answer.toByteArray() + ByteArray(20))
+                }
+            }
+            LocalAdb(keys, server.localPort).asksPermission()
+        }
+        assertEquals(true, answering("AUTH"))
+        assertFailsWith<IOException> { answering("HTTP") }
+        assertEquals(emptyList(), keys.list()?.toList(), "it needs no key")
+    }
+
+    @Test
     fun pressesKeysThroughTheInjectorInTheApk() {
         val commands = CopyOnWriteArrayList<String>()
         val pressed = CopyOnWriteArrayList<String?>()

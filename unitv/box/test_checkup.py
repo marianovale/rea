@@ -94,6 +94,8 @@ def main():
     print(report["text"], flush=True)
     assert "Nenhum sinal dos vírus conhecidos" in titles(report, "ok"), report["findings"]
     assert not [title for title in titles(report, "unknown") if title.startswith("Não consegui")], report["findings"]
+    # The emulator obeys any computer, which the box must not do.
+    assert "Depuração ADB sem autorização" in titles(report, "bad"), report["findings"]
     owners = {owner["name"]: owner for owner in report["owners"]}
     assert owners["Controle UniTV"]["memory"] > 5_000_000, owners
     assert owners["Sistema do box"]["memory"] > 30_000_000, owners

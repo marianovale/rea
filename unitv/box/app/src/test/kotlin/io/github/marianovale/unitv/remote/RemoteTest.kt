@@ -354,7 +354,7 @@ class HttpServerTest {
                 Drive(drive.address), LocalShell(), NO_EMULATOR, { home }, { 5L }, { gamesFolder }, { gamesFolder = it },
                 "$home/Jogos",
             ),
-            Checkup(BoxShell(), { emptyList() }, { Space(8, 3) }, { "" }, "1.0"),
+            Checkup(BoxShell(), { emptyList() }, { Space(8, 3) }, { "" }, { true }, "1.0"),
             token = { "secret" },
             html = { "<html>remote</html>".toByteArray() },
         ),
