@@ -4,11 +4,15 @@
 // data.tar.gz, the same layout `ares-package` produces.
 //
 //   node lgtv/build.mjs            -> lgtv/dist/<id>_<version>_all.ipk
+//   node lgtv/build.mjs --release DIR
+//                                  -> DIR/minha-tv.ipk and DIR/version.json,
+//                                     the release the TV updates from
 
-import { readFileSync, readdirSync, mkdirSync, writeFileSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdirSync, writeFileSync, statSync, copyFileSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync, deflateSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -236,6 +240,8 @@ export function buildIpk({ outDir = join(here, 'dist'), mtime = Math.floor(Date.
       mode: 0o644,
     });
   }
+  // The updater (service/update.js) installs it as the boot script.
+  data.set(`${serviceRoot}/autostart.sh`, { data: readFileSync(join(here, 'tv', 'autostart.sh')), mode: 0o755 });
 
   const packageinfo = {
     app: appId,
@@ -281,11 +287,35 @@ export function buildIpk({ outDir = join(here, 'dist'), mtime = Math.floor(Date.
   mkdirSync(outDir, { recursive: true });
   const path = join(outDir, `${appId}_${version}_all.ipk`);
   writeFileSync(path, ipk);
-  return { path, appId, serviceId, version, files: [...data.keys()], warnings };
+  return { path, appId, serviceId, version, files: [...data.keys()], appRoot, warnings };
+}
+
+// The release the TV's updater reads: the package under a fixed name, and
+// version.json with its version, size, SHA-256 and the app's files (the
+// updater keeps the local theme files that are not among them).
+export function writeRelease(build, dir) {
+  mkdirSync(dir, { recursive: true });
+  const ipk = readFileSync(build.path);
+  const prefix = `${build.appRoot}/`;
+  const info = {
+    version: build.version,
+    size: ipk.length,
+    sha256: createHash('sha256').update(ipk).digest('hex'),
+    appFiles: build.files.filter((f) => f.startsWith(prefix)).map((f) => f.slice(prefix.length)),
+  };
+  copyFileSync(build.path, join(dir, 'minha-tv.ipk'));
+  writeFileSync(join(dir, 'version.json'), JSON.stringify(info, null, 2) + '\n');
+  return info;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const { path, files, warnings } = buildIpk();
-  for (const warning of warnings) console.error(`Aviso: ${warning}`);
-  console.log(`${relative(process.cwd(), path)} (${files.length} arquivos, ${statSync(path).size} bytes)`);
+  const build = buildIpk();
+  for (const warning of build.warnings) console.error(`Aviso: ${warning}`);
+  const at = process.argv.indexOf('--release');
+  if (at > 0) {
+    if (!process.argv[at + 1]) throw new Error('--release needs a folder');
+    const info = writeRelease(build, process.argv[at + 1]);
+    console.log(`release ${info.version}: minha-tv.ipk (${info.size} bytes, sha256 ${info.sha256})`);
+  }
+  console.log(`${relative(process.cwd(), build.path)} (${build.files.length} arquivos, ${statSync(build.path).size} bytes)`);
 }

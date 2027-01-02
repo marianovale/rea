@@ -39,7 +39,8 @@ Também precisa de Node.js 22+ no computador (o mesmo usado pelo REA).
 
 O script gera o pacote (`lgtv/dist/*.ipk`), envia, instala, dá root ao
 serviço e abre a Minha TV. Rode o mesmo comando para atualizar depois de
-mudar algo.
+mudar algo. Sem o Mac, dá para atualizar pelo celular (veja
+[Atualizar sem computador](#atualizar-sem-computador)).
 
 Para a Minha TV virar a **home de verdade** — abrir quando a TV liga e quando
 você aperta o botão **Home** do controle:
@@ -147,6 +148,27 @@ O link aparece:
 Ele tem a forma `http://IP-DA-TV:8787/#t=CÓDIGO`. Abra no celular (no mesmo
 Wi-Fi) e use **Adicionar à tela inicial** para virar um app. O código é o que
 impede outra pessoa na rede de mexer na sua TV: só quem tem o link entra.
+
+### Atualizar sem computador
+
+No fim da página do celular, **Atualizar a Minha TV** baixa a versão mais nova
+do GitHub e instala na TV sozinha: a Minha TV fecha, volta com root e abre de
+novo. A página mostra cada passo e, no fim, de qual versão para qual foi.
+Temas, escolhas, favoritos e os vídeos e fotos de fundo continuam.
+
+De onde vem: a cada mudança na `main`, o workflow **LG TV** publica o pacote na
+release fixa `lgtv-latest` (`minha-tv.ipk` e `version.json`). A TV só instala
+uma versão **mais nova** que a dela (pelo número em `app/appinfo.json`) e só
+se o tamanho e o SHA-256 do arquivo baixado baterem com o `version.json`.
+
+- Precisa do `--autostart` (é ele que roda o servidor da página) e, uma vez,
+  de uma versão com esse botão (1.14.0) instalada pelo `install.sh`.
+- Os vídeos de fundo não estão no GitHub (veja
+  [Imagem ou vídeo de fundo](#imagem-ou-vídeo-de-fundo)): a TV os guarda
+  durante a instalação e os devolve depois.
+- O que vale é o `config.js` do GitHub: uma mudança feita só no `config.js`
+  do Mac se perde na atualização pelo celular. As escolhas feitas na TV e no
+  celular ficam salvas à parte e não mudam.
 
 ### Criar temas pelo celular
 
@@ -370,6 +392,17 @@ encaminhado, para trazer isso para a Minha TV sem mexer na tela original.
   TV diz que está em horário de verão num fuso brasileiro que não tem mais
   (`America/Sao_Paulo`, `Campo_Grande`, `Cuiaba`), a Minha TV tira essa hora.
   Sem resposta da TV, vale a hora do navegador.
+- A atualização pelo celular fica em `service/update.js`, dentro do servidor
+  (root). Ele lê o `version.json` da release `lgtv-latest`, baixa o
+  `minha-tv.ipk` (o GitHub redireciona para o servidor de arquivos dele),
+  confere o tamanho e o SHA-256 e instala com o mesmo instalador da LG que o
+  `install.sh` usa (`appInstallService/dev/install`). Ele também guarda os
+  arquivos de `themes/` que o pacote não tem: o instalador apagaria os fundos
+  que vieram do Mac. Eles vão para `/var/lib/webosbrew/minha-tv/update-keep/`
+  e voltam depois. Se o servidor parar no meio, ele os devolve quando abrir de
+  novo. Depois o servidor roda o `elevate-service`, põe o `autostart.sh` novo
+  (que vem no pacote) no lugar do antigo e reinicia o script de boot como o
+  `install.sh --autostart`, que sobe o servidor novo e abre a Minha TV.
 - O pacote `.ipk` é montado por [`build.mjs`](build.mjs) sem dependências
   (nem o SDK da LG), com o mesmo formato do `ares-package`. Os ícones são
   gerados pelo próprio script.

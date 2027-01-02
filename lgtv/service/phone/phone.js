@@ -507,6 +507,24 @@
     renderIdle(eff);
   }
 
+  var UPDATE_BUSY = { checking: true, downloading: true, installing: true, restarting: true };
+
+  function renderUpdate(u) {
+    var installed = u.installed ? 'Versão instalada: ' + u.installed + '.' : '';
+    $('update-status').textContent = u.message ? u.message + (u.state === 'failed' ? ' ' + installed : '') : installed;
+    $('update').disabled = !!UPDATE_BUSY[u.state];
+  }
+
+  function initUpdate() {
+    $('update').addEventListener('click', function () {
+      $('update').disabled = true;
+      api('POST', '/api/update').then(renderUpdate).catch(function (e) {
+        $('update-status').textContent = e.message;
+        $('update').disabled = false;
+      });
+    });
+  }
+
   // Changes made on the TV (or another phone) arrive here.
   function listen() {
     var source = new EventSource('/api/events?t=' + code);
@@ -523,6 +541,8 @@
       render();
       status('conectado', 'ok');
     });
+    // Progress of an update; after one, the restarted server says how it went.
+    source.addEventListener('update', function (e) { renderUpdate(JSON.parse(e.data)); });
     source.onerror = function () { status('reconectando…'); };
   }
 
@@ -537,6 +557,7 @@
     state.catalog = res[1];
     $('main').hidden = false;
     initCreate();
+    initUpdate();
     render();
     status('conectado', 'ok');
     listen();

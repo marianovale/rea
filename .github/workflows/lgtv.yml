@@ -15,6 +15,9 @@ jobs:
   ipk:
     name: Minha TV (IPK)
     runs-on: ubuntu-latest
+    # Publishing the release for the TV's updater needs write access.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,9 +25,21 @@ jobs:
           node-version: 22
       - run: node --test "lgtv/**/*.test.mjs"
       - run: sh -n lgtv/install.sh && sh -n lgtv/install-dev.sh && sh -n lgtv/pull-home.sh && sh -n lgtv/tv/autostart.sh && sh -n lgtv/tv/home.sh
-      - run: node lgtv/build.mjs
+      - run: node lgtv/build.mjs --release "$RUNNER_TEMP/release"
       - uses: actions/upload-artifact@v4
         with:
           name: minha-tv-ipk
           path: lgtv/dist/*.ipk
           if-no-files-found: error
+      # The phone page's "Atualizar a Minha TV" downloads from this fixed
+      # release (lgtv/service/update.js). Only builds from main are published.
+      - name: Publish for the TV's updater
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node -p "require('./lgtv/app/appinfo.json').version")"
+          gh release delete lgtv-latest --yes --cleanup-tag || true
+          gh release create lgtv-latest "$RUNNER_TEMP/release/minha-tv.ipk" "$RUNNER_TEMP/release/version.json" \
+            --target "$GITHUB_SHA" --title "Minha TV $version" --latest=false \
+            --notes "Latest Minha TV for the LG TV, installed by the phone page's update button. Built from $GITHUB_SHA."
