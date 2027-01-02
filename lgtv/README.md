@@ -133,8 +133,9 @@ rodar o `install.sh`.
 
 ## 3.1 Configurar pelo celular
 
-Com o `--autostart`, a TV também roda uma página para o celular. Sem computador
-e sem reinstalar, nela você troca:
+Com o `--autostart`, a TV também roda uma página para o celular. Ela serve de
+**controle remoto e teclado** (veja abaixo). Sem computador e sem reinstalar,
+nela você também troca:
 
 - o **tema** e o **vídeo de cada tema**;
 - os **favoritos** e a ordem deles;
@@ -153,6 +154,23 @@ O link aparece:
 Ele tem a forma `http://IP-DA-TV:8787/#t=CÓDIGO`. Abra no celular (no mesmo
 Wi-Fi) e use **Adicionar à tela inicial** para virar um app. O código é o que
 impede outra pessoa na rede de mexer na sua TV: só quem tem o link entra.
+
+### Controle e teclado
+
+A primeira seção da página é um controle:
+
+- as setas e o **OK**, **Voltar**, **Início**, **Sair**;
+- o volume e o **Mudo**;
+- voltar, tocar e pausar.
+
+As setas e o volume repetem enquanto você segura. Em **Digitar na TV**, o que
+você escreve vai para o campo de texto aberto na tela da TV (a busca do
+YouTube, uma senha de Wi-Fi…). **Enviar ↵** confirma.
+
+Na primeira vez que você usa, a TV pergunta se pode deixar um app controlá-la.
+Aceite com o controle da LG; das próximas vezes ela não pergunta mais. Se
+aparecer o aviso de **LG Connect Apps**, ligue essa opção nas configurações de
+rede da TV.
 
 ### Atualizar sem computador
 
@@ -477,6 +495,14 @@ encaminhado, para trazer isso para a Minha TV sem mexer na tela original.
   busca a previsão e passa adiante só o que a TV mostra (temperatura, tipo de
   tempo pelo código WMO, máxima e mínima). Se uma busca falhar, a TV continua
   mostrando a última.
+- O controle pelo celular é `service/ssap.js`. Ele fala com a API que o webOS
+  abre para apps de controle remoto (a mesma do app da LG para celular): uma
+  WebSocket na porta 3000 da própria TV. Na primeira conexão ele se apresenta
+  com o manifesto de [`lgtv2`](https://github.com/hobbyquaker/lgtv2) (licença
+  MIT, em `service/ssap-pairing.json`), a TV pede a sua permissão e devolve
+  uma chave, que fica em `/var/lib/webosbrew/minha-tv/ssap-key`. Os botões vão
+  pelo canal de botões (`getPointerInputSocket`) e o texto pelo teclado da TV
+  (`com.webos.service.ime`).
 - O pacote `.ipk` é montado por [`build.mjs`](build.mjs) sem dependências
   (nem o SDK da LG), com o mesmo formato do `ares-package`. Os ícones são
   gerados pelo próprio script.

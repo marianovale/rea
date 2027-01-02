@@ -19,6 +19,34 @@
 
   <main id="main" hidden>
     <section>
+      <h2>Controle</h2>
+      <p id="remote-status" class="hint">Na primeira vez, a TV pergunta se pode: aceite com o controle.</p>
+      <div class="pad">
+        <span></span><button class="key" data-button="UP" data-repeat aria-label="Cima">▲</button><span></span>
+        <button class="key" data-button="LEFT" data-repeat aria-label="Esquerda">◀</button>
+        <button class="key ok" data-button="ENTER">OK</button>
+        <button class="key" data-button="RIGHT" data-repeat aria-label="Direita">▶</button>
+        <span></span><button class="key" data-button="DOWN" data-repeat aria-label="Baixo">▼</button><span></span>
+      </div>
+      <div class="keys">
+        <button class="key" data-button="BACK">Voltar</button>
+        <button class="key" data-button="HOME">Início</button>
+        <button class="key" data-button="EXIT">Sair</button>
+        <button class="key" data-button="VOLUMEDOWN" data-repeat aria-label="Volume menos">Vol −</button>
+        <button class="key" data-button="MUTE">Mudo</button>
+        <button class="key" data-button="VOLUMEUP" data-repeat aria-label="Volume mais">Vol +</button>
+        <button class="key" data-button="REWIND" data-repeat aria-label="Voltar o vídeo">⏪︎</button>
+        <button class="key" data-button="PLAY" aria-label="Tocar">▶︎</button>
+        <button class="key" data-button="PAUSE" aria-label="Pausar">❚❚</button>
+      </div>
+      <p class="label">Digitar na TV <span class="sub">(com um campo de texto aberto na tela)</span></p>
+      <div class="search-row">
+        <input id="remote-text" class="field" type="text" placeholder="O que digitar" maxlength="500" autocomplete="off" autocapitalize="off" autocorrect="off">
+        <button id="remote-enter" class="secondary" type="button">Enviar ↵</button>
+      </div>
+    </section>
+
+    <section>
       <h2>Tema</h2>
       <div id="themes" class="chips"></div>
     </section>

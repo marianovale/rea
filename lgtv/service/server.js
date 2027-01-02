@@ -21,6 +21,8 @@
 //   GET  /media/album/FILE a photo of the album                      (code)
 //   GET  /api/weather      the weather by the clock (weather.js)     (code)
 //   GET  /api/places?q=…   places for the weather, by name           (code)
+//   GET  /api/remote       the phone remote's connection (ssap.js)   (code)
+//   POST /api/remote       { button } | { text, replace } | { erase } | { enter }  (code)
 //   GET  /api/update       installed version and update progress     (code)
 //   POST /api/update       update from GitHub (update.js)            (code)
 //
@@ -33,6 +35,7 @@ var common = require('./common');
 var update = require('./update');
 var album = require('./album');
 var weather = require('./weather');
+var ssap = require('./ssap');
 
 var MAX_BODY = 64 * 1024;
 var PHONE_DIR = path.join(__dirname, 'phone');
@@ -87,6 +90,24 @@ function broadcast(settings) {
 function broadcastThemes() {
   push('themes', common.listCustom());
   push('settings', common.readSettings().settings);
+}
+
+// One command from the phone remote; answered once the TV took it.
+function remote(req, res) {
+  readBody(req, res, guard(res, function (body) {
+    var input;
+    try { input = JSON.parse(body); } catch (e) { sendJson(res, 400, { error: 'JSON inválido' }); return; }
+    var done = guard(res, function (err) {
+      if (err) sendJson(res, err.status || 502, { error: err.message, status: ssap.status() });
+      else sendJson(res, 200, { ok: true });
+    });
+    if (!input || typeof input !== 'object') sendJson(res, 400, { error: 'pedido inválido' });
+    else if (input.button !== undefined) ssap.press(input.button, done);
+    else if (input.text !== undefined) ssap.type(input.text, input.replace === true, done);
+    else if (input.erase !== undefined) ssap.erase(input.erase, done);
+    else if (input.enter === true) ssap.enter(done);
+    else sendJson(res, 400, { error: 'pedido inválido' });
+  }));
 }
 
 function broadcastPhotos() {
@@ -283,6 +304,7 @@ function events(req, res) {
   res.write('event: update\ndata: ' + JSON.stringify(update.status()) + '\n\n');
   res.write('event: photos\ndata: ' + JSON.stringify(album.list()) + '\n\n');
   res.write('event: weather\ndata: ' + JSON.stringify(weather.current()) + '\n\n');
+  res.write('event: remote\ndata: ' + JSON.stringify(ssap.status()) + '\n\n');
   listeners.push(res);
   // A comment every 25 s keeps idle connections from being dropped.
   var ping = setInterval(function () { res.write(': ping\n\n'); }, 25000);
@@ -331,6 +353,10 @@ function handle(req, res) {
   }
   if (req.method === 'POST' && route === '/api/settings') { saveChange(req, res); return; }
   if (req.method === 'GET' && route === '/api/events') { events(req, res); return; }
+  if (route === '/api/remote') {
+    if (req.method === 'GET') { sendJson(res, 200, ssap.status()); return; }
+    if (req.method === 'POST') { remote(req, res); return; }
+  }
   if (req.method === 'GET' && route === '/api/weather') { sendJson(res, 200, { weather: weather.current() }); return; }
   if (req.method === 'GET' && route === '/api/places') {
     weather.search(parsed.query.q, guard(res, function (err, places) {
@@ -391,6 +417,7 @@ if (require.main === module) {
   update.recover();
   update.watch(function (s) { push('update', s); });
   weather.watch(function (w) { push('weather', w); });
+  ssap.watch(function (s) { push('remote', s); });
   weather.use(common.readSettings().settings.weather);
   // A look at GitHub a little after start and then once a day, so the TV and
   // the phone can say a new version is there. Installing waits for OK.

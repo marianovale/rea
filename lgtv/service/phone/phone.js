@@ -577,6 +577,62 @@
     };
   }
 
+  // ---- The phone as remote and keyboard (ssap.js on the TV) ---------------
+
+  function renderRemote(r) {
+    var node = $('remote-status');
+    if (!r) return;
+    if (r.state === 'pairing' || r.state === 'failed') node.textContent = r.message;
+    else if (r.state === 'connecting') node.textContent = 'Conectando à TV…';
+    else if (r.paired) node.textContent = 'Pronto: os botões mandam na TV.';
+    else node.textContent = 'Na primeira vez, a TV pergunta se pode: aceite com o controle.';
+    node.className = 'hint' + (r.state === 'failed' ? ' bad-text' : '');
+  }
+
+  function remote(body) {
+    return api('POST', '/api/remote', body).catch(function (e) {
+      $('remote-status').textContent = e.message;
+    });
+  }
+
+  function initRemote() {
+    // Arrows and volume repeat while held, like the real remote.
+    Array.prototype.forEach.call(document.querySelectorAll('[data-button]'), function (b) {
+      var timer = null;
+      function stop() {
+        clearTimeout(timer);
+        clearInterval(timer);
+        timer = null;
+        b.classList.remove('down');
+      }
+      b.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        stop();
+        b.classList.add('down');
+        remote({ button: b.getAttribute('data-button') });
+        if (b.hasAttribute('data-repeat')) {
+          timer = setTimeout(function () {
+            timer = setInterval(function () { remote({ button: b.getAttribute('data-button') }); }, 160);
+          }, 450);
+        }
+      });
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (name) { b.addEventListener(name, stop); });
+      b.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    });
+    // What is typed here replaces the text of the field open on the TV.
+    var typing = null;
+    $('remote-text').addEventListener('input', function () {
+      clearTimeout(typing);
+      typing = setTimeout(function () { remote({ text: $('remote-text').value, replace: true }); }, 250);
+    });
+    $('remote-enter').onclick = function () {
+      clearTimeout(typing);
+      remote({ text: $('remote-text').value, replace: true }).then(function () {
+        return remote({ enter: true });
+      }).then(function () { $('remote-text').value = ''; });
+    };
+  }
+
   // ---- Weather --------------------------------------------------------------
 
   function renderWeather() {
@@ -698,6 +754,7 @@
       render();
       status('conectado', 'ok');
     });
+    source.addEventListener('remote', function (e) { renderRemote(JSON.parse(e.data)); });
     source.addEventListener('weather', function (e) {
       state.weather = JSON.parse(e.data);
       renderWeather();
@@ -726,6 +783,7 @@
     initPhotos();
     initWeather();
     initBox();
+    initRemote();
     render();
     status('conectado', 'ok');
     listen();

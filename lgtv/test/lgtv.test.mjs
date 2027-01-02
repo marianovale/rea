@@ -76,7 +76,7 @@ test('the ipk has the webOS layout for the app, its root service and packageinfo
 
     const service = `./usr/palm/services/${serviceId}/`;
     assert.ok(serviceId.startsWith(appId + '.'));
-    for (const file of ['service.js', 'server.js', 'update.js', 'net.js', 'album.js', 'weather.js', 'certs.pem']) {
+    for (const file of ['service.js', 'server.js', 'update.js', 'net.js', 'album.js', 'weather.js', 'ssap.js', 'ssap-pairing.json', 'ssap-pairing.LICENSE', 'certs.pem']) {
       assert.ok(data.has(service + file), file);
     }
     // The updater installs the boot script from the package.
@@ -1446,6 +1446,138 @@ test('weather: a TV without internet gets a reason, not a temperature', async ()
     const w = (await pushed).pop();
     assert.equal(w.place, 'Rio');
     assert.match(w.error, /não consegui falar com 127\.0\.0\.1 \(ECONNREFUSED\)/);
+  } finally {
+    s.stop();
+  }
+});
+
+// A stand-in for the TV's SSAP WebSocket (port 3000): a minimal RFC 6455
+// server that pairs like webOS (a PROMPT answer, then "registered" with a
+// key), names a button socket and records what arrives.
+async function startFakeSsap({ decline = false } = {}) {
+  const { createHash } = await import('node:crypto');
+  const seen = { registers: [], requests: [], buttons: [], pongs: 0 };
+  const server = createServer();
+  const frame = (text, opcode = 1) => {
+    const body = Buffer.from(text);
+    const n = body.length;
+    const head = n < 126 ? Buffer.from([0x80 | opcode, n])
+      : Buffer.from([0x80 | opcode, 126, n >> 8, n & 0xff]);
+    return Buffer.concat([head, body]);
+  };
+  server.on('upgrade', (req, socket) => {
+    const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    const pointerSocket = req.url.endsWith('netinput.pointer.sock');
+    const send = (obj) => socket.write(frame(JSON.stringify(obj)));
+    let buffer = Buffer.alloc(0);
+    socket.on('data', (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      while (buffer.length >= 2) {
+        let len = buffer[1] & 0x7f;
+        let at = 2;
+        if (len === 126) { len = buffer.readUInt16BE(2); at = 4; }
+        assert.ok(buffer[1] & 0x80, 'client frames are masked');
+        if (buffer.length < at + 4 + len) return;
+        const mask = buffer.subarray(at, at + 4);
+        const body = Buffer.from(buffer.subarray(at + 4, at + 4 + len)).map((b, i) => b ^ mask[i & 3]);
+        const opcode = buffer[0] & 0x0f;
+        buffer = buffer.subarray(at + 4 + len);
+        if (opcode === 10) { seen.pongs++; continue; }
+        const text = Buffer.from(body).toString('utf8');
+        if (pointerSocket) { seen.buttons.push(text); continue; }
+        const m = JSON.parse(text);
+        if (m.type === 'register') {
+          seen.registers.push(m.payload);
+          if (decline) { send({ type: 'error', id: m.id, error: '403 User rejected pairing' }); continue; }
+          if (m.payload['client-key'] === 'c0ffee00c0ffee00') {
+            send({ type: 'registered', id: m.id, payload: { 'client-key': 'c0ffee00c0ffee00' } });
+          } else {
+            send({ type: 'response', id: m.id, payload: { pairingType: 'PROMPT', returnValue: true } });
+            setTimeout(() => send({ type: 'registered', id: m.id, payload: { 'client-key': 'c0ffee00c0ffee00' } }), 150);
+          }
+          socket.write(frame('hi', 9)); // a ping the client must answer
+        } else if (m.uri === 'ssap://com.webos.service.networkinput/getPointerInputSocket') {
+          // Long enough for a 16-bit length frame.
+          send({ type: 'response', id: m.id, payload: { returnValue: true, note: 'x'.repeat(300),
+            socketPath: `ws://127.0.0.1:${server.address().port}/resources/0a1b/netinput.pointer.sock` } });
+        } else {
+          seen.requests.push({ uri: m.uri, payload: m.payload });
+          send({ type: 'response', id: m.id, payload: { returnValue: true } });
+        }
+      }
+    });
+    socket.on('error', () => {});
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { port: server.address().port, seen, close: () => { server.closeAllConnections?.(); server.close(); } };
+}
+
+test('remote: the phone pairs once with the TV, then sends buttons and text', async () => {
+  const tv = await startFakeSsap();
+  const dir = mkdtempSync(join(tmpdir(), 'lgtv-server-'));
+  const env = { MINHA_TV_SSAP_PORT: String(tv.port) };
+  let s = await startPhoneServer({ dir, env });
+  try {
+    assert.deepEqual(await (await s.call('/api/remote')).json(), { state: 'idle', message: '', paired: false });
+    const prompt = readEvents(`${s.base}/api/events?t=${s.code}`, (r) => r.some((x) => x.state === 'pairing'), 'remote');
+    await new Promise((r) => setTimeout(r, 200));
+    const press = (body) => s.call('/api/remote', { method: 'POST', body });
+    assert.equal((await press({ button: 'UP' })).status, 200);
+    assert.match((await prompt).pop().message, /Aceite o pedido na tela da TV/);
+    assert.equal(tv.seen.registers[0].manifest.signed.appId, 'com.lge.test');
+    assert.equal(tv.seen.registers[0]['client-key'], undefined);
+    assert.equal(readFileSync(join(dir, 'data', 'ssap-key'), 'utf8').trim(), 'c0ffee00c0ffee00');
+    assert.equal(statSync(join(dir, 'data', 'ssap-key')).mode & 0o777, 0o600);
+
+    assert.equal((await press({ button: 'ENTER' })).status, 200);
+    assert.equal((await press({ text: 'olá mundo', replace: true })).status, 200);
+    assert.equal((await press({ erase: 2 })).status, 200);
+    assert.equal((await press({ enter: true })).status, 200);
+    assert.equal((await press({ button: 'REBOOT' })).status, 400);
+    assert.equal((await press({ erase: 0 })).status, 400);
+    await waitFor(() => tv.seen.buttons.length === 2);
+    assert.deepEqual(tv.seen.buttons, ['type:button\nname:UP\n\n', 'type:button\nname:ENTER\n\n']);
+    assert.deepEqual(tv.seen.requests, [
+      { uri: 'ssap://com.webos.service.ime/insertText', payload: { text: 'olá mundo', replace: 1 } },
+      { uri: 'ssap://com.webos.service.ime/deleteCharacters', payload: { count: 2 } },
+      { uri: 'ssap://com.webos.service.ime/sendEnterKey', payload: {} },
+    ]);
+    assert.ok(tv.seen.pongs >= 1, 'the ping was answered');
+    assert.equal((await (await s.call('/api/remote')).json()).paired, true);
+
+    // After a restart the saved key is sent and no prompt shows.
+    s.stop({ keep: true });
+    s = await startPhoneServer({ dir, env });
+    assert.equal((await s.call('/api/remote', { method: 'POST', body: { button: 'BACK' } })).status, 200);
+    assert.equal(tv.seen.registers[1]['client-key'], 'c0ffee00c0ffee00');
+    await waitFor(() => tv.seen.buttons.length === 3);
+    assert.equal(tv.seen.buttons[2], 'type:button\nname:BACK\n\n');
+  } finally {
+    s.stop();
+    tv.close();
+  }
+});
+
+test('remote: a refused prompt or a TV without LG Connect Apps gets a reason', async () => {
+  const tv = await startFakeSsap({ decline: true });
+  let s = await startPhoneServer({ env: { MINHA_TV_SSAP_PORT: String(tv.port) } });
+  try {
+    const refused = await s.call('/api/remote', { method: 'POST', body: { button: 'UP' } });
+    assert.equal(refused.status, 502);
+    const body = await refused.json();
+    assert.match(body.error, /recusado na TV/);
+    assert.equal(body.status.state, 'failed');
+    assert.equal(existsSync(join(s.dir, 'data', 'ssap-key')), false);
+  } finally {
+    s.stop();
+    tv.close();
+  }
+  s = await startPhoneServer({ env: { MINHA_TV_SSAP_PORT: '9' } });
+  try {
+    const off = await s.call('/api/remote', { method: 'POST', body: { button: 'UP' } });
+    assert.equal(off.status, 502);
+    assert.match((await off.json()).error, /LG Connect Apps/);
   } finally {
     s.stop();
   }
